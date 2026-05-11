@@ -19,9 +19,11 @@ from handlers import watch as watch_handlers
 from handlers.ai import ai_command
 from handlers.command import help_command, start_command
 from handlers.message import analyze_message
+from handlers.portfolio import buy_command, portfolio_command, sell_command
 from handlers.terms import terms_command
 from monitor import scheduler
 from monitor.store import WatchStore
+from services.sheets import PortfolioSheet
 
 logging.basicConfig(
     format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
@@ -40,6 +42,15 @@ def main() -> None:
     app.bot_data["config"] = cfg
     app.bot_data["store"] = store
 
+    # Portfolio (optional — only if Google Sheets is configured)
+    if cfg.spreadsheet_id and cfg.google_sheets_credentials_path:
+        app.bot_data["portfolio_sheet"] = PortfolioSheet(
+            cfg.google_sheets_credentials_path, cfg.spreadsheet_id
+        )
+        logger.info("Portfolio sheet enabled (id=%s)", cfg.spreadsheet_id)
+    else:
+        logger.info("Portfolio disabled (SPREADSHEET_ID or credentials not set)")
+
     only_me = filters.User(user_id=cfg.telegram_chat_id) | filters.Chat(
         chat_id=cfg.telegram_chat_id
     )
@@ -53,6 +64,11 @@ def main() -> None:
 
     # Glossary
     app.add_handler(CommandHandler("terms", terms_command, filters=only_me))
+
+    # Portfolio
+    app.add_handler(CommandHandler("portfolio", portfolio_command, filters=only_me))
+    app.add_handler(CommandHandler("buy", buy_command, filters=only_me))
+    app.add_handler(CommandHandler("sell", sell_command, filters=only_me))
 
     # Watch commands. Telegram only allows ASCII slash commands,
     # so Korean names like /등록 cannot be registered as commands.

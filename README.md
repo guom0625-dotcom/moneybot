@@ -46,6 +46,9 @@ python main.py
 | (종목명만 입력) | 차트 + 시세 + 기술적 지표 (AI 분석 X, 빠름) |
 | `/ai <종목>` | Google 검색 기반 AI 뉴스/전망 |
 | `/terms` | 기술적 지표·펀더멘털 용어 설명 |
+| `/portfolio` | 보유 종목 + 수익률 (Google Sheets) |
+| `/buy <종목> <수량> [<가격>]` | 매수 기록 (가격 생략 시 현재가) |
+| `/sell <종목> <수량>` | 매도 기록 |
 | `/watch <종목> <가격>` | 목표가 도달 알림 (한 번만) |
 | `/watch <종목> <pct>%` | 등락률 임계치 도달 알림 (하루 1회) |
 | `/watch <종목> 매일 HH:MM` | 정기 리포트 (AI 포함) |
@@ -54,6 +57,23 @@ python main.py
 | `/help` | 도움말 |
 
 > Telegram bot API는 슬래시 명령어에 ASCII만 허용해서 한글 명령(/등록 등)은 등록할 수 없습니다.
+
+## Google Sheets 포트폴리오 설정 (선택)
+
+1. **Google Cloud Console** ([console.cloud.google.com](https://console.cloud.google.com)) 에서 프로젝트 생성
+2. **API 및 서비스 → 라이브러리**에서 `Google Sheets API`, `Google Drive API` 활성화
+3. **사용자 인증 정보 → 사용자 인증 정보 만들기 → 서비스 계정** 생성
+4. 만든 서비스 계정 → **키 → 새 키 만들기 → JSON** 다운로드 → `credentials.json`으로 프로젝트 루트에 저장
+5. **새 구글 스프레드시트 생성**, 시트 URL에서 `/d/` 뒤의 ID 복사 (예: `1A2B3C...`)
+6. 스프레드시트의 **공유** 버튼으로 서비스 계정 이메일(`...@...iam.gserviceaccount.com`)을 **편집자**로 추가
+7. `.env`에 다음 추가:
+   ```
+   SPREADSHEET_ID=1A2B3C...
+   GOOGLE_SHEETS_CREDENTIALS_PATH=credentials.json
+   ```
+8. 봇 재시작 → 첫 `/portfolio` 또는 `/buy` 호출 시 자동으로 `Portfolio` 워크시트가 생성됩니다.
+
+스프레드시트에서 직접 행을 추가/수정해도 봇이 읽어들입니다 (Symbol / Quantity / AvgPrice 3개 컬럼만 채우면 됨).
 
 기본 종목 입력은 AI를 호출하지 않아 빠르고 Gemini 쿼터를 아낍니다.
 가격/등락률은 5분마다 자동 체크됩니다. 정기 리포트는 KST 기준.
