@@ -40,7 +40,12 @@ async def analyze_message(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
         return
 
     chart_path, quote_text, indicator_text, _ai = result
-    caption = f"{quote_text}\n\n{indicator_text}\n\n💡 AI 전망이 필요하면 /ai {ticker.display_name}"
+    caption_parts = [quote_text, indicator_text]
+    fuzzy_hint = _fuzzy_hint(ticker)
+    if fuzzy_hint:
+        caption_parts.insert(0, fuzzy_hint)
+    caption_parts.append(f"💡 AI 전망이 필요하면 /ai {ticker.display_name}")
+    caption = "\n\n".join(caption_parts)
 
     try:
         with open(chart_path, "rb") as f:
@@ -68,6 +73,17 @@ def _strip_html(text: str) -> str:
     import re
 
     return re.sub(r"<[^>]+>", "", text)
+
+
+def _fuzzy_hint(ticker: parser.Ticker) -> str | None:
+    """Tell the user we picked a substring match and list other candidates."""
+    if not ticker.fuzzy:
+        return None
+    line = f"🔎 '{ticker.raw_input}' → <b>{ticker.display_name}</b>로 매칭"
+    if ticker.alternatives:
+        others = " · ".join(f"{name}({code})" for name, code in ticker.alternatives)
+        line += f"\n   다른 후보: {others}"
+    return line
 
 
 def _run_analysis(ticker: parser.Ticker, cfg, include_ai: bool = True) -> tuple:

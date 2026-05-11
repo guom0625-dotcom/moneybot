@@ -3,13 +3,15 @@
 Detection priority:
   1. Pure 6-digit number       → KRX stock
   2. Coin alias (BTC, ETH ...) → Upbit (KRW-XXX)
-  3. Korean text               → KRX stock by name (pykrx lookup)
+  3. Korean text               → KRX stock:
+        a) exact name match
+        b) substring match → highest market-cap candidate
   4. Otherwise                 → US ticker (yfinance)
 """
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import lru_cache
 from typing import Literal
 
@@ -22,66 +24,91 @@ class Ticker:
     symbol: str          # canonical id shown to user (e.g., "005930", "AAPL", "KRW-BTC")
     display_name: str    # what we show to the user
     raw_input: str
-    yf_symbol: str | None = None  # yfinance lookup symbol (e.g., "005930.KS")
+    yf_symbol: str | None = None
+    fuzzy: bool = False  # True when matched by substring rather than exact
+    alternatives: tuple[tuple[str, str], ...] = field(default_factory=tuple)
 
 
 # Common coin aliases. Anything else falls through to US ticker resolution.
 COIN_ALIASES: dict[str, str] = {
-    "BTC": "KRW-BTC",
-    "ETH": "KRW-ETH",
-    "XRP": "KRW-XRP",
-    "SOL": "KRW-SOL",
-    "DOGE": "KRW-DOGE",
-    "ADA": "KRW-ADA",
-    "AVAX": "KRW-AVAX",
-    "MATIC": "KRW-MATIC",
-    "DOT": "KRW-DOT",
-    "LINK": "KRW-LINK",
-    "TRX": "KRW-TRX",
-    "BNB": "KRW-BNB",
-    "비트코인": "KRW-BTC",
-    "이더리움": "KRW-ETH",
-    "리플": "KRW-XRP",
-    "솔라나": "KRW-SOL",
-    "도지코인": "KRW-DOGE",
+    "BTC": "KRW-BTC", "ETH": "KRW-ETH", "XRP": "KRW-XRP", "SOL": "KRW-SOL",
+    "DOGE": "KRW-DOGE", "ADA": "KRW-ADA", "AVAX": "KRW-AVAX", "MATIC": "KRW-MATIC",
+    "DOT": "KRW-DOT", "LINK": "KRW-LINK", "TRX": "KRW-TRX", "BNB": "KRW-BNB",
+    "비트코인": "KRW-BTC", "이더리움": "KRW-ETH", "리플": "KRW-XRP",
+    "솔라나": "KRW-SOL", "도지코인": "KRW-DOGE",
 }
 
 KOREAN_RE = re.compile(r"[가-힣]")
 KRX_CODE_RE = re.compile(r"^\d{6}$")
 
+MAX_ALTERNATIVES = 4
+
+
+@dataclass(frozen=True)
+class _Record:
+    name: str
+    code: str
+    market: str   # "KOSPI" / "KOSDAQ"
+    marcap: int   # for tie-breaking
+
 
 @lru_cache(maxsize=1)
-def _krx_listing() -> dict[str, tuple[str, str]]:
-    """Return {name_or_code: (code, market)} where market is 'KOSPI'/'KOSDAQ'."""
+def _krx_records() -> tuple[_Record, ...]:
     try:
         import FinanceDataReader as fdr
     except ImportError:
-        return {}
-
+        return ()
     try:
         df = fdr.StockListing("KRX")
     except Exception:
-        return {}
-
+        return ()
     if df is None or df.empty:
-        return {}
+        return ()
 
-    out: dict[str, tuple[str, str]] = {}
+    out: list[_Record] = []
     for _, row in df.iterrows():
         code = str(row.get("Code", "")).strip()
         name = str(row.get("Name", "")).strip()
         market = str(row.get("Market", "KOSPI")).strip().upper()
         if not code or not name:
             continue
-        market = "KOSDAQ" if "KOSDAQ" in market else "KOSPI"
-        out[name] = (code, market)
-        out[code] = (code, market)
+        marcap_raw = row.get("Marcap")
+        try:
+            marcap = int(marcap_raw) if marcap_raw is not None else 0
+        except (TypeError, ValueError):
+            marcap = 0
+        out.append(
+            _Record(
+                name=name,
+                code=code,
+                market=("KOSDAQ" if "KOSDAQ" in market else "KOSPI"),
+                marcap=marcap,
+            )
+        )
+    return tuple(out)
+
+
+@lru_cache(maxsize=1)
+def _krx_lookup() -> dict[str, _Record]:
+    """Exact-match dictionary keyed by both name and code."""
+    out: dict[str, _Record] = {}
+    for rec in _krx_records():
+        out[rec.name] = rec
+        out[rec.code] = rec
     return out
 
 
-def _krx_name_map() -> dict[str, str]:
-    """Backward-compat helper used by debug code: name -> code."""
-    return {k: v[0] for k, v in _krx_listing().items()}
+def _build_ticker(rec: _Record, raw: str, fuzzy: bool, alternates: list[_Record]) -> Ticker:
+    suffix = ".KQ" if rec.market == "KOSDAQ" else ".KS"
+    return Ticker(
+        market="KRX",
+        symbol=rec.code,
+        display_name=rec.name,
+        raw_input=raw,
+        yf_symbol=f"{rec.code}{suffix}",
+        fuzzy=fuzzy,
+        alternatives=tuple((a.name, a.code) for a in alternates),
+    )
 
 
 def parse(text: str) -> Ticker | None:
@@ -90,18 +117,20 @@ def parse(text: str) -> Ticker | None:
         return None
 
     upper = raw.upper()
-    listing = _krx_listing()
+    lookup = _krx_lookup()
 
     # 1. KRX 6-digit code
     if KRX_CODE_RE.match(raw):
-        market_kind = listing.get(raw, (raw, "KOSPI"))[1]
-        suffix = ".KQ" if market_kind == "KOSDAQ" else ".KS"
+        rec = lookup.get(raw)
+        if rec:
+            return _build_ticker(rec, raw, fuzzy=False, alternates=[])
+        # Code not in listing — fall back to KOSPI suffix as best guess
         return Ticker(
             market="KRX",
             symbol=raw,
             display_name=raw,
             raw_input=raw,
-            yf_symbol=f"{raw}{suffix}",
+            yf_symbol=f"{raw}.KS",
         )
 
     # 2. Coin alias
@@ -114,19 +143,31 @@ def parse(text: str) -> Ticker | None:
             raw_input=raw,
         )
 
-    # 3. Korean text → KRX by name
+    # 3. Korean text → KRX
     if KOREAN_RE.search(raw):
-        if raw in listing:
-            code, market_kind = listing[raw]
-            suffix = ".KQ" if market_kind == "KOSDAQ" else ".KS"
-            return Ticker(
-                market="KRX",
-                symbol=code,
-                display_name=raw,
-                raw_input=raw,
-                yf_symbol=f"{code}{suffix}",
+        # 3a. Exact match
+        if raw in lookup:
+            return _build_ticker(lookup[raw], raw, fuzzy=False, alternates=[])
+
+        # 3b. Substring match (case/whitespace-insensitive)
+        needle = raw.replace(" ", "")
+        matches = [
+            rec for rec in _krx_records()
+            if needle in rec.name.replace(" ", "")
+        ]
+        if not matches:
+            return None
+        # Sort: exact > prefix > substring; then by marcap desc; then shorter name.
+        matches.sort(
+            key=lambda r: (
+                0 if r.name == raw else (1 if r.name.startswith(raw) else 2),
+                -r.marcap,
+                len(r.name),
             )
-        return None
+        )
+        best = matches[0]
+        alternates = matches[1 : 1 + MAX_ALTERNATIVES]
+        return _build_ticker(best, raw, fuzzy=(best.name != raw), alternates=alternates)
 
     # 4. Default: US ticker (yfinance accepts the symbol verbatim)
     return Ticker(
