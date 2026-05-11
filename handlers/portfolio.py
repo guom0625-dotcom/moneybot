@@ -21,6 +21,30 @@ from services.sheets import PortfolioSheet, Position
 logger = logging.getLogger(__name__)
 
 
+# --- Cash recognition --------------------------------------------------
+# These symbol values are treated as cash positions (no quote fetch,
+# value = quantity, no PnL). The canonical sheet symbol is
+# "예수금(KRW)" or "예수금(USD)" so it survives a refresh.
+
+CASH_CURRENCY_ALIASES: dict[str, str] = {
+    "KRW": "KRW", "krw": "KRW", "원": "KRW", "원화": "KRW",
+    "USD": "USD", "usd": "USD", "달러": "USD", "외화": "USD",
+    "예수금": "KRW", "현금": "KRW", "cash": "KRW", "CASH": "KRW",
+    "예수금(KRW)": "KRW",
+    "예수금(USD)": "USD",
+    "현금(KRW)": "KRW",
+    "현금(USD)": "USD",
+}
+
+
+def _cash_currency(symbol_text: str) -> str | None:
+    return CASH_CURRENCY_ALIASES.get(symbol_text.strip())
+
+
+def _cash_label(currency: str) -> str:
+    return f"예수금({currency})"
+
+
 # --- /portfolio --------------------------------------------------------
 
 async def portfolio_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -58,8 +82,17 @@ def _refresh_and_summarize(sheet: PortfolioSheet) -> tuple[str, list[Position]]:
     if not positions:
         return "", []
 
-    # Resolve ticker + fetch quote per position
     for p in positions:
+        cash_ccy = _cash_currency(p.symbol_text)
+        if cash_ccy is not None:
+            # Cash row — treat quantity as the cash amount itself.
+            p.currency = cash_ccy
+            p.current_price = 1.0
+            p.value = p.quantity
+            p.pnl = 0.0
+            p.pnl_pct = 0.0
+            continue
+
         ticker = parser.parse(p.symbol_text)
         if ticker is None:
             logger.warning("Could not resolve symbol: %s", p.symbol_text)
@@ -97,13 +130,12 @@ def _build_summary(positions: list[Position]) -> str:
 
     for ccy in sorted(by_ccy.keys()):
         items = by_ccy[ccy]
-        lines.append(f"\n<b>━━━ {ccy} ━━━</b>")
-        total_value = sum(p.value or 0 for p in items)
-        total_cost = sum(p.avg_price * p.quantity for p in items)
-        total_pnl = total_value - total_cost
-        total_pct = (total_pnl / total_cost * 100) if total_cost else 0
+        stocks = [p for p in items if _cash_currency(p.symbol_text) is None]
+        cash_items = [p for p in items if _cash_currency(p.symbol_text) is not None]
 
-        for p in items:
+        lines.append(f"\n<b>━━━ {ccy} ━━━</b>")
+
+        for p in stocks:
             arrow = "📈" if (p.pnl or 0) >= 0 else "📉"
             qty_fmt = _fmt_qty(p.quantity)
             cur_fmt = _fmt_price(p.current_price, ccy)
@@ -114,10 +146,25 @@ def _build_summary(positions: list[Position]) -> str:
                 f"   현재가 {cur_fmt}  ({sign}{pnl_fmt}, {p.pnl_pct:+.2f}%)"
             )
 
-        lines.append(
-            f"\n  💰 합계 {_fmt_price(total_value, ccy)}  "
-            f"({'+' if total_pnl >= 0 else '-'}{_fmt_price(abs(total_pnl), ccy)}, {total_pct:+.2f}%)"
-        )
+        for p in cash_items:
+            lines.append(f"💵 <b>{p.symbol_text}</b>  {_fmt_price(p.value or 0, ccy)}")
+
+        stock_value = sum(p.value or 0 for p in stocks)
+        stock_cost = sum(p.avg_price * p.quantity for p in stocks)
+        stock_pnl = stock_value - stock_cost
+        stock_pct = (stock_pnl / stock_cost * 100) if stock_cost else 0
+        cash_value = sum(p.value or 0 for p in cash_items)
+
+        if stocks:
+            sign = "+" if stock_pnl >= 0 else "-"
+            lines.append(
+                f"\n  📊 종목 합계 {_fmt_price(stock_value, ccy)}  "
+                f"({sign}{_fmt_price(abs(stock_pnl), ccy)}, {stock_pct:+.2f}%)"
+            )
+        if cash_items:
+            lines.append(f"  💵 예수금     {_fmt_price(cash_value, ccy)}")
+        if stocks and cash_items:
+            lines.append(f"  💰 순자산     {_fmt_price(stock_value + cash_value, ccy)}")
 
     if unresolved:
         lines.append("\n<b>⚠️ 시세 조회 실패</b>")
@@ -274,6 +321,76 @@ def _sell_in_sheet(sheet: PortfolioSheet, canonical: str, raw: str, sell_qty: fl
         return "removed"
     sheet.upsert_position(existing.symbol_text, new_qty, existing.avg_price)
     return (new_qty, existing.avg_price)
+
+
+# --- /cash -------------------------------------------------------------
+
+async def cash_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """
+    /cash <amount>            → KRW 예수금을 amount로 설정
+    /cash KRW <amount>        → KRW 예수금
+    /cash USD <amount>        → USD 예수금
+    /cash KRW 0               → KRW 예수금 삭제
+    """
+    sheet = _get_sheet(context)
+    if sheet is None:
+        await update.message.reply_text("❌ 포트폴리오가 설정되지 않았습니다.")
+        return
+
+    args = context.args
+    if not args:
+        await update.message.reply_text(
+            "사용법:\n"
+            "  /cash <금액>             → KRW 예수금 설정\n"
+            "  /cash KRW <금액>          → KRW 예수금\n"
+            "  /cash USD <금액>          → USD 예수금\n"
+            "  /cash KRW 0               → 예수금 삭제\n\n"
+            "예: /cash 1000000  (KRW 100만원)\n"
+            "예: /cash USD 500"
+        )
+        return
+
+    # Parse args: optional currency + amount
+    currency = "KRW"
+    amount_str = args[0]
+    if len(args) >= 2:
+        ccy_alias = _cash_currency(args[0])
+        if ccy_alias:
+            currency = ccy_alias
+            amount_str = args[1]
+
+    try:
+        amount = float(amount_str.replace(",", ""))
+    except ValueError:
+        await update.message.reply_text(f"❌ 금액을 숫자로 입력해주세요: {amount_str}")
+        return
+
+    canonical = _cash_label(currency)
+
+    try:
+        await asyncio.to_thread(_cash_in_sheet, sheet, canonical, amount)
+    except Exception as e:
+        logger.exception("Cash update failed")
+        await update.message.reply_text(f"❌ 시트 업데이트 실패: {e}")
+        return
+
+    if amount == 0:
+        await update.message.reply_text(f"🗑 {canonical} 삭제 완료")
+    else:
+        await update.message.reply_text(
+            f"💵 {canonical} = {_fmt_price(amount, currency)}\n\n/pf 로 확인"
+        )
+
+
+def _cash_in_sheet(sheet: PortfolioSheet, canonical: str, amount: float) -> None:
+    """Set or remove a cash row by absolute value (not merge)."""
+    positions = sheet.read_positions()
+    existing = next((p for p in positions if p.symbol_text == canonical), None)
+    if amount == 0:
+        if existing:
+            sheet.delete_row(existing.row)
+        return
+    sheet.upsert_position(canonical, amount, 1.0)
 
 
 # --- shared ------------------------------------------------------------

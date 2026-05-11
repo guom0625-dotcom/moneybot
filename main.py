@@ -27,7 +27,12 @@ from handlers.photo import (
     confirm_callback,
     photo_handler,
 )
-from handlers.portfolio import buy_command, portfolio_command, sell_command
+from handlers.portfolio import (
+    buy_command,
+    cash_command,
+    portfolio_command,
+    sell_command,
+)
 from handlers.terms import terms_command
 from monitor import scheduler
 from monitor.store import WatchStore
@@ -79,6 +84,7 @@ def main() -> None:
     )
     app.add_handler(CommandHandler(["buy", "b"], buy_command, filters=only_me))
     app.add_handler(CommandHandler(["sell", "s"], sell_command, filters=only_me))
+    app.add_handler(CommandHandler(["cash", "c"], cash_command, filters=only_me))
 
     # Watch commands. Telegram only allows ASCII slash commands,
     # so Korean names like /등록 cannot be registered as commands.

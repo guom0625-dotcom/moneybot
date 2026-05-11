@@ -31,6 +31,7 @@ async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
         "  /portfolio  (/pf, /p)                ← 보유 종목 + 수익률\n"
         "  /buy <종목> <수량> [<가격>]  (/b)    ← 매수 (가격 생략 시 현재가)\n"
         "  /sell <종목> <수량>  (/s)            ← 매도\n"
+        "  /cash [KRW|USD] <금액>  (/c)         ← 예수금 설정 (절대값)\n"
         "  📸 증권사 앱 스크린샷 첨부            ← 보유 종목 자동 추출 등록\n\n"
         "▶ 모니터링\n"
         "  /watch <종목> <조건>  (/w)\n"
