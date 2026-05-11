@@ -49,13 +49,9 @@ def main() -> None:
 
     # AI analysis (separate from default ticker query, to save Gemini quota)
     app.add_handler(CommandHandler("ai", ai_command, filters=only_me))
-    app.add_handler(CommandHandler("전망", ai_command, filters=only_me))
 
-    # Watch commands (Korean slash commands; Telegram allows unicode)
-    app.add_handler(CommandHandler("등록", watch_handlers.register, filters=only_me))
-    app.add_handler(CommandHandler("모니터링", watch_handlers.list_watches, filters=only_me))
-    app.add_handler(CommandHandler("해제", watch_handlers.unregister, filters=only_me))
-    # English aliases for convenience
+    # Watch commands. Telegram only allows ASCII slash commands,
+    # so Korean names like /등록 cannot be registered as commands.
     app.add_handler(CommandHandler("watch", watch_handlers.register, filters=only_me))
     app.add_handler(CommandHandler("watches", watch_handlers.list_watches, filters=only_me))
     app.add_handler(CommandHandler("unwatch", watch_handlers.unregister, filters=only_me))
