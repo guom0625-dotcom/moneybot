@@ -65,5 +65,5 @@ def _run_ai_only(ticker: parser.Ticker, cfg) -> str:
         quote=quote,
         ind=ind,
         api_key=cfg.gemini_api_key,
-        model_name=cfg.gemini_model,
+        models=cfg.gemini_models,
     )

@@ -8,6 +8,8 @@ from dataclasses import dataclass
 from google import genai
 from google.genai import types
 
+from services.gemini_retry import call_with_fallback
+
 logger = logging.getLogger(__name__)
 
 
@@ -51,10 +53,11 @@ def extract_positions(
     image_bytes: bytes,
     mime_type: str,
     api_key: str,
-    model_name: str = "gemini-2.5-flash",
+    models: list[str],
 ) -> list[ExtractedPosition]:
     client = genai.Client(api_key=api_key)
-    try:
+
+    def _call(model_name: str) -> str:
         response = client.models.generate_content(
             model=model_name,
             contents=[
@@ -67,13 +70,12 @@ def extract_positions(
                 response_schema=SCHEMA,
             ),
         )
-    except Exception as e:
-        logger.exception("Vision call failed: %s", e)
-        raise
+        text = (response.text or "").strip()
+        if not text:
+            raise RuntimeError("Gemini returned empty response")
+        return text
 
-    text = (response.text or "").strip()
-    if not text:
-        return []
+    text = call_with_fallback(_call, models)
 
     try:
         raw = json.loads(text)

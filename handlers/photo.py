@@ -57,7 +57,7 @@ async def photo_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
             image_bytes,
             "image/jpeg",
             cfg.gemini_api_key,
-            cfg.gemini_model,
+            cfg.gemini_models,
         )
     except Exception as e:
         logger.exception("Vision extraction failed")

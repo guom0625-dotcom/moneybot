@@ -25,7 +25,8 @@ class Config:
     telegram_bot_token: str
     telegram_chat_id: int
     gemini_api_key: str
-    gemini_model: str
+    gemini_model: str           # primary model (kept for backward-compat)
+    gemini_models: list[str]    # fallback chain in priority order
 
     kis_app_key: str | None
     kis_app_secret: str | None
@@ -44,11 +45,27 @@ class Config:
 
 
 def load() -> Config:
+    primary = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
+    # Comma-separated fallback chain; primary stays at the front.
+    chain_env = os.getenv("GEMINI_MODELS")
+    if chain_env:
+        models = [m.strip() for m in chain_env.split(",") if m.strip()]
+    else:
+        models = [primary, "gemini-2.5-flash-lite"]
+    # Ensure primary is the first element and de-duplicate while preserving order.
+    seen: set[str] = set()
+    ordered: list[str] = []
+    for m in [primary, *models]:
+        if m and m not in seen:
+            ordered.append(m)
+            seen.add(m)
+
     return Config(
         telegram_bot_token=_required("TELEGRAM_BOT_TOKEN"),
         telegram_chat_id=int(_required("TELEGRAM_CHAT_ID")),
         gemini_api_key=_required("GEMINI_API_KEY"),
-        gemini_model=os.getenv("GEMINI_MODEL", "gemini-2.5-flash"),
+        gemini_model=primary,
+        gemini_models=ordered,
         kis_app_key=os.getenv("KIS_APP_KEY") or None,
         kis_app_secret=os.getenv("KIS_APP_SECRET") or None,
         kis_account_no=os.getenv("KIS_ACCOUNT_NO") or None,

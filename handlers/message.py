@@ -119,7 +119,7 @@ def _run_analysis(ticker: parser.Ticker, cfg, include_ai: bool = True) -> tuple:
             quote=quote,
             ind=ind,
             api_key=cfg.gemini_api_key,
-            model_name=cfg.gemini_model,
+            models=cfg.gemini_models,
         )
 
     return chart_path, quote_text, indicator_text, fundamentals_text, ai_text

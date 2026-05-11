@@ -14,6 +14,7 @@ from google.genai import types
 
 from services.analyzer import Indicators
 from services.fetcher import Quote
+from services.gemini_retry import call_with_fallback
 from services.parser import Ticker
 
 logger = logging.getLogger(__name__)
@@ -37,7 +38,7 @@ def analyze(
     quote: Quote,
     ind: Indicators,
     api_key: str,
-    model_name: str = "gemini-2.5-flash",
+    models: list[str],
 ) -> str:
     facts = _format_facts(ticker, quote, ind)
     prompt = (
@@ -48,8 +49,7 @@ def analyze(
 
     client = genai.Client(api_key=api_key)
 
-    # First try with Google Search grounding.
-    try:
+    def _call_grounded(model_name: str) -> str:
         response = client.models.generate_content(
             model=model_name,
             contents=prompt,
@@ -59,23 +59,33 @@ def analyze(
             ),
         )
         text = (response.text or "").strip()
-        if text:
-            return text
-    except Exception as e:
-        logger.warning("Gemini grounded call failed: %s", e)
+        if not text:
+            raise RuntimeError("Empty grounded response")
+        return text
 
-    # Fallback without grounding.
-    try:
+    def _call_plain(model_name: str) -> str:
         response = client.models.generate_content(
             model=model_name,
             contents=prompt,
             config=types.GenerateContentConfig(system_instruction=SYSTEM_INSTRUCTION),
         )
         text = (response.text or "").strip()
-        if text:
-            return text + "\n\n(※ 뉴스 검색 미적용)"
+        if not text:
+            raise RuntimeError("Empty plain response")
+        return text
+
+    # 1) Try with Google Search grounding (full retry cycle).
+    try:
+        return call_with_fallback(_call_grounded, models)
     except Exception as e:
-        logger.exception("Gemini fallback also failed: %s", e)
+        logger.warning("Grounded analysis exhausted retries: %s", e)
+
+    # 2) Fall back to non-grounded (still cycle through models).
+    try:
+        text = call_with_fallback(_call_plain, models)
+        return text + "\n\n(※ 뉴스 검색 미적용)"
+    except Exception as e:
+        logger.exception("Non-grounded analysis also exhausted retries: %s", e)
 
     return _fallback_message()
 
