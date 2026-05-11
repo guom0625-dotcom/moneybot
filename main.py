@@ -71,18 +71,24 @@ def main() -> None:
     app.add_handler(CommandHandler("ai", ai_command, filters=only_me))
 
     # Glossary
-    app.add_handler(CommandHandler("terms", terms_command, filters=only_me))
+    app.add_handler(CommandHandler(["terms", "t"], terms_command, filters=only_me))
 
     # Portfolio
-    app.add_handler(CommandHandler("portfolio", portfolio_command, filters=only_me))
-    app.add_handler(CommandHandler("buy", buy_command, filters=only_me))
-    app.add_handler(CommandHandler("sell", sell_command, filters=only_me))
+    app.add_handler(
+        CommandHandler(["portfolio", "pf", "p"], portfolio_command, filters=only_me)
+    )
+    app.add_handler(CommandHandler(["buy", "b"], buy_command, filters=only_me))
+    app.add_handler(CommandHandler(["sell", "s"], sell_command, filters=only_me))
 
     # Watch commands. Telegram only allows ASCII slash commands,
     # so Korean names like /등록 cannot be registered as commands.
-    app.add_handler(CommandHandler("watch", watch_handlers.register, filters=only_me))
-    app.add_handler(CommandHandler("watches", watch_handlers.list_watches, filters=only_me))
-    app.add_handler(CommandHandler("unwatch", watch_handlers.unregister, filters=only_me))
+    app.add_handler(CommandHandler(["watch", "w"], watch_handlers.register, filters=only_me))
+    app.add_handler(
+        CommandHandler(["watches", "ws"], watch_handlers.list_watches, filters=only_me)
+    )
+    app.add_handler(
+        CommandHandler(["unwatch", "uw"], watch_handlers.unregister, filters=only_me)
+    )
 
     # Free-text analysis
     app.add_handler(
