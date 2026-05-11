@@ -12,6 +12,7 @@ from telegram.constants import ParseMode
 from telegram.ext import ContextTypes
 
 from services import ai_analyst, analyzer, chart, fetcher, parser
+from services.format import fmt_money
 
 logger = logging.getLogger(__name__)
 
@@ -107,7 +108,7 @@ def _run_analysis(ticker: parser.Ticker, cfg, include_ai: bool = True) -> tuple:
     chart_path = chart.render(df_ind, ticker, cfg.chart_dir)
 
     quote_text = _format_quote(ticker, quote)
-    indicator_text = _format_indicators(ind, quote.price)
+    indicator_text = _format_indicators(ind, quote.price, quote.currency)
 
     fundamentals = fetcher.fetch_fundamentals(ticker)
     fundamentals_text = _format_fundamentals(fundamentals) if fundamentals else ""
@@ -128,32 +129,29 @@ def _run_analysis(ticker: parser.Ticker, cfg, include_ai: bool = True) -> tuple:
 def _format_quote(ticker: parser.Ticker, q) -> str:
     arrow = "📈" if q.change >= 0 else "📉"
     cur = q.currency
-    fmt_price = f"{q.price:,.0f}" if cur == "KRW" else f"{q.price:,.2f}"
-    fmt_change = f"{q.change:+,.0f}" if cur == "KRW" else f"{q.change:+,.2f}"
 
     lines = [
         f"<b>📊 {ticker.display_name} ({ticker.symbol})</b>",
         "",
-        f"💰 현재가: {fmt_price} {cur}",
-        f"{arrow} 전일대비: {fmt_change} ({q.change_pct:+.2f}%)",
+        f"💰 현재가: {fmt_money(q.price, cur)} {cur}",
+        f"{arrow} 전일대비: {fmt_money(q.change, cur, signed=True)} ({q.change_pct:+.2f}%)",
         f"📊 거래량: {q.volume:,.0f}",
     ]
     if q.high_52w and q.low_52w:
-        if cur == "KRW":
-            hi, lo = f"{q.high_52w:,.0f}", f"{q.low_52w:,.0f}"
-        else:
-            hi, lo = f"{q.high_52w:,.2f}", f"{q.low_52w:,.2f}"
-        lines.append(f"⤴️ 52주 최고: {hi} {cur}")
-        lines.append(f"⤵️ 52주 최저: {lo} {cur}")
+        lines.append(f"⤴️ 52주 최고: {fmt_money(q.high_52w, cur)} {cur}")
+        lines.append(f"⤵️ 52주 최저: {fmt_money(q.low_52w, cur)} {cur}")
     return "\n".join(lines)
 
 
-def _format_indicators(ind, price: float) -> str:
+def _format_indicators(ind, price: float, currency: str = "KRW") -> str:
     bullets = analyzer.interpret(ind, price)
     body = "\n".join(f"• {b}" for b in bullets) if bullets else "• 데이터 부족"
     extra = []
     if ind.support is not None and ind.resistance is not None:
-        extra.append(f"\n🎯 지지: {ind.support:,.2f} / 저항: {ind.resistance:,.2f}")
+        extra.append(
+            f"\n🎯 지지: {fmt_money(ind.support, currency)} / "
+            f"저항: {fmt_money(ind.resistance, currency)}"
+        )
     return f"<b>🔍 기술적 분석</b>\n{body}{''.join(extra)}"
 
 

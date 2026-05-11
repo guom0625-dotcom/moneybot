@@ -16,6 +16,7 @@ from telegram.constants import ParseMode
 from telegram.ext import ContextTypes
 
 from services import fetcher, parser
+from services.format import fmt_money
 from services.sheets import PortfolioSheet, Position
 
 logger = logging.getLogger(__name__)
@@ -175,9 +176,7 @@ def _build_summary(positions: list[Position]) -> str:
 
 
 def _fmt_price(v: float, ccy: str) -> str:
-    if ccy == "KRW":
-        return f"{v:,.0f} KRW"
-    return f"{v:,.2f} {ccy}"
+    return f"{fmt_money(v, ccy)} {ccy}"
 
 
 def _fmt_qty(v: float) -> str:
@@ -240,11 +239,12 @@ async def buy_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         await update.message.reply_text(f"❌ 시트 업데이트 실패: {e}")
         return
 
+    ccy = "USD" if ticker.market == "US" else "KRW"
     await update.message.reply_text(
         f"✅ 매수 기록\n"
         f"종목: {canonical} ({ticker.symbol})\n"
-        f"수량: {_fmt_qty(qty)} @ {price:,.2f}\n"
-        f"\n/portfolio 로 전체 확인"
+        f"수량: {_fmt_qty(qty)} @ {fmt_money(price, ccy)} {ccy}\n"
+        f"\n/pf 로 전체 확인"
     )
 
 
@@ -302,9 +302,10 @@ async def sell_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
         await update.message.reply_text(f"✅ {canonical} 전량 매도 — 포트폴리오에서 제거")
     else:
         new_qty, new_avg = result
+        ccy = "USD" if ticker and ticker.market == "US" else "KRW"
         await update.message.reply_text(
             f"✅ 매도 완료\n종목: {canonical}\n"
-            f"남은 수량: {_fmt_qty(new_qty)} @ 평단 {new_avg:,.2f}"
+            f"남은 수량: {_fmt_qty(new_qty)} @ 평단 {fmt_money(new_avg, ccy)} {ccy}"
         )
 
 

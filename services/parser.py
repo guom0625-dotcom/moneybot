@@ -226,3 +226,16 @@ def parse(text: str) -> Ticker | None:
         raw_input=raw,
         yf_symbol=upper,
     )
+
+
+def parse_with_code_fallback(text: str, code: str | None = None) -> Ticker | None:
+    """Same as parse() but if name lookup fails and a 6-digit code is provided,
+    falls back to that code. Use when extracting from sources that include both
+    name and code (e.g. brokerage screenshots).
+    """
+    t = parse(text)
+    if t is not None:
+        return t
+    if code and KRX_CODE_RE.match(code):
+        return parse(code)
+    return None

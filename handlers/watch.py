@@ -13,6 +13,7 @@ from telegram.ext import ContextTypes
 from handlers.message import _run_analysis  # reuse the analyze flow
 from monitor.store import Watch, WatchStore
 from services import fetcher, parser
+from services.format import fmt_money
 
 logger = logging.getLogger(__name__)
 
@@ -104,9 +105,7 @@ async def register(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         try:
             quote = fetcher.fetch_quote(ticker)
             direction = "above" if target > quote.price else "below"
-            current_str = (
-                f"{quote.price:,.0f}" if quote.currency == "KRW" else f"{quote.price:,.2f}"
-            )
+            current_str = fmt_money(quote.price, quote.currency)
         except Exception as e:
             logger.warning("Quote fetch failed during register: %s", e)
             await update.message.reply_text(

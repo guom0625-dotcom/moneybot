@@ -14,6 +14,7 @@ from google.genai import types
 
 from services.analyzer import Indicators
 from services.fetcher import Quote
+from services.format import fmt_money
 from services.gemini_retry import call_with_fallback
 from services.parser import Ticker
 
@@ -93,31 +94,31 @@ def analyze(
 def _format_facts(ticker: Ticker, q: Quote, ind: Indicators) -> str:
     cur = q.currency
     lines = [
-        f"- 현재가: {q.price:,.2f} {cur}",
-        f"- 전일대비: {q.change:+,.2f} {cur} ({q.change_pct:+.2f}%)",
+        f"- 현재가: {fmt_money(q.price, cur)} {cur}",
+        f"- 전일대비: {fmt_money(q.change, cur, signed=True)} {cur} ({q.change_pct:+.2f}%)",
         f"- 거래량: {q.volume:,.0f}",
     ]
     if q.high_52w is not None:
-        lines.append(f"- 52주 최고: {q.high_52w:,.2f} {cur}")
+        lines.append(f"- 52주 최고: {fmt_money(q.high_52w, cur)} {cur}")
     if q.low_52w is not None:
-        lines.append(f"- 52주 최저: {q.low_52w:,.2f} {cur}")
+        lines.append(f"- 52주 최저: {fmt_money(q.low_52w, cur)} {cur}")
     if ind.ma5 is not None:
-        lines.append(f"- MA5: {ind.ma5:,.2f}")
+        lines.append(f"- MA5: {fmt_money(ind.ma5, cur)}")
     if ind.ma20 is not None:
-        lines.append(f"- MA20: {ind.ma20:,.2f}")
+        lines.append(f"- MA20: {fmt_money(ind.ma20, cur)}")
     if ind.ma60 is not None:
-        lines.append(f"- MA60: {ind.ma60:,.2f}")
+        lines.append(f"- MA60: {fmt_money(ind.ma60, cur)}")
     if ind.rsi14 is not None:
         lines.append(f"- RSI(14): {ind.rsi14:.1f}")
     if ind.macd is not None and ind.macd_signal is not None:
         lines.append(f"- MACD: {ind.macd:.3f} / Signal: {ind.macd_signal:.3f}")
     if ind.bb_upper is not None and ind.bb_lower is not None:
         lines.append(
-            f"- 볼린저: 상단 {ind.bb_upper:,.2f} / 하단 {ind.bb_lower:,.2f}"
+            f"- 볼린저: 상단 {fmt_money(ind.bb_upper, cur)} / 하단 {fmt_money(ind.bb_lower, cur)}"
         )
     if ind.support is not None and ind.resistance is not None:
         lines.append(
-            f"- 60일 지지/저항: {ind.support:,.2f} / {ind.resistance:,.2f}"
+            f"- 60일 지지/저항: {fmt_money(ind.support, cur)} / {fmt_money(ind.resistance, cur)}"
         )
     return "\n".join(lines)
 

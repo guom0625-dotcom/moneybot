@@ -16,7 +16,7 @@ from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.constants import ParseMode
 from telegram.ext import ContextTypes
 
-from handlers.portfolio import _buy_in_sheet
+from handlers.portfolio import _buy_in_sheet, _cash_currency, _cash_label
 from services import parser, vision
 from services.sheets import PortfolioSheet
 
@@ -73,9 +73,25 @@ async def photo_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
         )
         return
 
-    # Resolve each symbol via parser to canonical name (avoid Sheet inconsistency)
+    # Resolve each symbol via parser to canonical name; recognise cash separately.
     resolved: list[dict] = []
     for p in positions:
+        cash_ccy = _cash_currency(p.symbol)
+        if cash_ccy is not None:
+            resolved.append(
+                {
+                    "raw": p.symbol,
+                    "canonical": _cash_label(cash_ccy),
+                    "code": "CASH",
+                    "quantity": p.quantity,
+                    "avg_price": 1.0,
+                    "currency": cash_ccy,
+                    "found": True,
+                    "is_cash": True,
+                }
+            )
+            continue
+
         ticker = parser.parse(p.symbol)
         canonical = ticker.display_name if ticker else p.symbol
         resolved.append(
@@ -87,8 +103,13 @@ async def photo_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
                 "avg_price": p.avg_price,
                 "currency": p.currency,
                 "found": ticker is not None,
+                "is_cash": False,
             }
         )
+
+    # Aggregate cash entries per currency (MMF from multiple accounts often
+    # comes through as separate rows even though the prompt asks for merging).
+    resolved = _aggregate_cash(resolved)
 
     context.user_data[PENDING_KEY] = resolved
 
@@ -105,22 +126,62 @@ async def photo_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
     await status.edit_text(preview, reply_markup=keyboard, parse_mode=ParseMode.HTML)
 
 
+def _aggregate_cash(items: list[dict]) -> list[dict]:
+    """Sum all cash entries for the same currency into one row."""
+    out: list[dict] = []
+    cash_totals: dict[str, float] = {}
+    for it in items:
+        if it.get("is_cash"):
+            cash_totals[it["currency"]] = cash_totals.get(it["currency"], 0.0) + float(
+                it["quantity"]
+            )
+        else:
+            out.append(it)
+    for ccy, total in cash_totals.items():
+        out.append(
+            {
+                "raw": _cash_label(ccy),
+                "canonical": _cash_label(ccy),
+                "code": "CASH",
+                "quantity": total,
+                "avg_price": 1.0,
+                "currency": ccy,
+                "found": True,
+                "is_cash": True,
+            }
+        )
+    return out
+
+
+def _fmt_amount(value: float, currency: str | None) -> str:
+    """No decimals for KRW; 2 decimals for other currencies / unknown."""
+    if currency == "KRW":
+        return f"{value:,.0f}"
+    return f"{value:,.2f}"
+
+
 def _build_preview(items: list[dict]) -> str:
     lines = [f"📥 추출 결과 ({len(items)}건)\n"]
     for it in items:
         marker = "✓" if it["found"] else "⚠️"
         name = it["canonical"]
-        if it["found"] and it["raw"] != it["canonical"]:
+        if it["found"] and it["raw"] != it["canonical"] and not it.get("is_cash"):
             name = f"{it['canonical']} (입력: {it['raw']})"
         elif not it["found"]:
             name = f"{it['raw']} (종목 인식 실패)"
         cur = it["currency"] or "?"
         qty = it["quantity"]
         qty_fmt = f"{int(qty):,}" if qty == int(qty) else f"{qty:g}"
-        lines.append(
-            f"{marker} {name}\n"
-            f"     수량 {qty_fmt}  ·  평단 {it['avg_price']:,.2f} {cur}"
-        )
+        if it.get("is_cash"):
+            lines.append(
+                f"{marker} 💵 {name}\n"
+                f"     평가금액 {_fmt_amount(qty, cur)} {cur}"
+            )
+        else:
+            lines.append(
+                f"{marker} {name}\n"
+                f"     수량 {qty_fmt}  ·  평단 {_fmt_amount(it['avg_price'], cur)} {cur}"
+            )
     lines.append(
         "\n등록 방식 선택:\n"
         "🔄 <b>전체 교체</b> — 시트 기존 항목 모두 삭제 후 위 데이터로 교체 (현재 잔고 스냅샷)\n"

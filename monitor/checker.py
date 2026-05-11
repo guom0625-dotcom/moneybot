@@ -90,7 +90,7 @@ def _eval_one(w: Watch, ticker, quote, today: str) -> Alert | None:
             f"{arrow} 급{'등' if direction == 'up' else '락'} 알림!\n\n"
             f"<b>{ticker.display_name} ({ticker.symbol})</b>\n"
             f"현재가: {fmt(quote.price)} {cur}\n"
-            f"전일대비: {quote.change:+,.2f} ({pct:+.2f}%)\n"
+            f"전일대비: {fmt(abs(quote.change))} ({pct:+.2f}%)\n"
             f"임계치: ±{w.threshold_pct:.1f}%"
         )
         # Mutate watch so caller can persist it
