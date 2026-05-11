@@ -13,6 +13,7 @@ import io
 import logging
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
+from telegram.constants import ParseMode
 from telegram.ext import ContextTypes
 
 from handlers.portfolio import _buy_in_sheet
@@ -23,7 +24,8 @@ logger = logging.getLogger(__name__)
 
 
 PENDING_KEY = "pending_import"
-CB_CONFIRM = "import:confirm"
+CB_REPLACE = "import:replace"
+CB_MERGE = "import:merge"
 CB_CANCEL = "import:cancel"
 
 
@@ -94,12 +96,13 @@ async def photo_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
     keyboard = InlineKeyboardMarkup(
         [
             [
-                InlineKeyboardButton("✅ 등록", callback_data=CB_CONFIRM),
-                InlineKeyboardButton("❌ 취소", callback_data=CB_CANCEL),
-            ]
+                InlineKeyboardButton("🔄 전체 교체", callback_data=CB_REPLACE),
+                InlineKeyboardButton("➕ 누적", callback_data=CB_MERGE),
+            ],
+            [InlineKeyboardButton("❌ 취소", callback_data=CB_CANCEL)],
         ]
     )
-    await status.edit_text(preview, reply_markup=keyboard)
+    await status.edit_text(preview, reply_markup=keyboard, parse_mode=ParseMode.HTML)
 
 
 def _build_preview(items: list[dict]) -> str:
@@ -118,11 +121,34 @@ def _build_preview(items: list[dict]) -> str:
             f"{marker} {name}\n"
             f"     수량 {qty_fmt}  ·  평단 {it['avg_price']:,.2f} {cur}"
         )
-    lines.append("\n등록할까요?")
+    lines.append(
+        "\n등록 방식 선택:\n"
+        "🔄 <b>전체 교체</b> — 시트 기존 항목 모두 삭제 후 위 데이터로 교체 (현재 잔고 스냅샷)\n"
+        "➕ <b>누적</b> — 기존 보유분에 가중평균 합산 (분할 매수 기록)"
+    )
     return "\n".join(lines)
 
 
-async def confirm_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+async def merge_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Add to existing positions with weighted-average cost basis."""
+    await _commit_import(update, context, replace=False)
+
+
+async def replace_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Wipe sheet, then write new positions as-is (snapshot mode)."""
+    await _commit_import(update, context, replace=True)
+
+
+async def cancel_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    query = update.callback_query
+    await query.answer()
+    context.user_data.pop(PENDING_KEY, None)
+    await query.edit_message_text("취소했습니다.")
+
+
+async def _commit_import(
+    update: Update, context: ContextTypes.DEFAULT_TYPE, replace: bool
+) -> None:
     query = update.callback_query
     await query.answer()
 
@@ -140,17 +166,26 @@ async def confirm_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -
     failures: list[str] = []
 
     def _do_writes():
+        if replace:
+            sheet.clear_all_data()
         for it in pending:
             if not it["found"]:
                 failures.append(f"{it['raw']} (종목 인식 실패)")
                 continue
             try:
-                _buy_in_sheet(
-                    sheet,
-                    it["canonical"],
-                    float(it["quantity"]),
-                    float(it["avg_price"]),
-                )
+                if replace:
+                    sheet.upsert_position(
+                        it["canonical"],
+                        float(it["quantity"]),
+                        float(it["avg_price"]),
+                    )
+                else:
+                    _buy_in_sheet(
+                        sheet,
+                        it["canonical"],
+                        float(it["quantity"]),
+                        float(it["avg_price"]),
+                    )
                 successes.append(it["canonical"])
             except Exception as e:
                 logger.exception("Sheet write failed for %s", it["canonical"])
@@ -162,18 +197,12 @@ async def confirm_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         await query.edit_message_text(f"❌ 시트 쓰기 실패: {e}")
         return
 
-    body_lines = [f"✅ {len(successes)}건 등록 완료"]
+    mode_label = "🔄 전체 교체" if replace else "➕ 누적"
+    body_lines = [f"{mode_label} — {len(successes)}건 등록"]
     if successes:
         body_lines.append("• " + "\n• ".join(successes))
     if failures:
         body_lines.append(f"\n⚠️ 실패 {len(failures)}건")
         body_lines.append("• " + "\n• ".join(failures))
-    body_lines.append("\n/portfolio 로 확인")
+    body_lines.append("\n/pf 로 확인")
     await query.edit_message_text("\n".join(body_lines))
-
-
-async def cancel_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    query = update.callback_query
-    await query.answer()
-    context.user_data.pop(PENDING_KEY, None)
-    await query.edit_message_text("취소했습니다.")

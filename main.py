@@ -22,10 +22,12 @@ from handlers.command import help_command, start_command
 from handlers.message import analyze_message
 from handlers.photo import (
     CB_CANCEL,
-    CB_CONFIRM,
+    CB_MERGE,
+    CB_REPLACE,
     cancel_callback,
-    confirm_callback,
+    merge_callback,
     photo_handler,
+    replace_callback,
 )
 from handlers.portfolio import (
     buy_command,
@@ -103,7 +105,8 @@ def main() -> None:
 
     # Portfolio screenshot import
     app.add_handler(MessageHandler(filters.PHOTO & only_me, photo_handler))
-    app.add_handler(CallbackQueryHandler(confirm_callback, pattern=f"^{CB_CONFIRM}$"))
+    app.add_handler(CallbackQueryHandler(replace_callback, pattern=f"^{CB_REPLACE}$"))
+    app.add_handler(CallbackQueryHandler(merge_callback, pattern=f"^{CB_MERGE}$"))
     app.add_handler(CallbackQueryHandler(cancel_callback, pattern=f"^{CB_CANCEL}$"))
 
     # Periodic price/change check

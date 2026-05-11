@@ -165,6 +165,13 @@ class PortfolioSheet:
         sheet = self._connect()
         sheet.delete_rows(row)
 
+    def clear_all_data(self) -> None:
+        """Delete every data row, keeping the header."""
+        sheet = self._connect()
+        rows = sheet.get_all_values()
+        if len(rows) > 1:
+            sheet.delete_rows(2, len(rows))
+
 
 # --- helpers -----------------------------------------------------------
 
