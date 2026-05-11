@@ -25,6 +25,8 @@ async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
         "  → 차트 + 시세 + 기술적 지표 (AI 분석 X)\n\n"
         "▶ AI 뉴스 기반 전망\n"
         "  /ai <종목>     예) /ai 삼성전자\n\n"
+        "▶ 용어 설명 (RSI/MACD/PER 등)\n"
+        "  /terms\n\n"
         "▶ 모니터링\n"
         "  /watch <종목> <조건>\n"
         "    예) /watch 삼성전자 75000      ← 목표가 도달 알림\n"

@@ -24,6 +24,21 @@ class Quote:
     currency: str        # "KRW" / "USD"
 
 
+@dataclass
+class Fundamentals:
+    market_cap: float | None
+    per: float | None
+    per_label: str        # "PER" or "PER(예상)"
+    pbr: float | None
+    eps: float | None
+    roe_pct: float | None         # %
+    div_yield_pct: float | None   # %
+    beta: float | None
+    sector: str | None
+    industry: str | None
+    currency: str
+
+
 def fetch_history(ticker: Ticker, months: int = 6) -> pd.DataFrame:
     if ticker.market in ("KRX", "US"):
         symbol = ticker.yf_symbol or ticker.symbol
@@ -76,6 +91,62 @@ def _fetch_yf(symbol: str, months: int) -> pd.DataFrame:
     if isinstance(df.columns, pd.MultiIndex):
         df.columns = df.columns.get_level_values(0)
     return df[["Open", "High", "Low", "Close", "Volume"]]
+
+
+def fetch_fundamentals(ticker: Ticker) -> Fundamentals | None:
+    """Pull common fundamentals via yfinance .info. Coins return None."""
+    if ticker.market == "COIN":
+        return None
+    symbol = ticker.yf_symbol or ticker.symbol
+    try:
+        import yfinance as yf
+        info = yf.Ticker(symbol).info
+    except Exception:
+        return None
+    if not info:
+        return None
+
+    per = info.get("trailingPE")
+    per_label = "PER"
+    if per is None:
+        per = info.get("forwardPE")
+        per_label = "PER(예상)"
+
+    eps = info.get("trailingEps")
+    if eps is None:
+        eps = info.get("forwardEps")
+
+    roe = info.get("returnOnEquity")
+    roe_pct = float(roe) * 100 if roe not in (None, 0) else None
+
+    div = info.get("dividendYield")
+    # yfinance currently returns dividend yield in percent already (e.g. 0.55 = 0.55%).
+    div_pct = float(div) if div not in (None, 0) else None
+
+    currency = "USD" if ticker.market == "US" else "KRW"
+
+    return Fundamentals(
+        market_cap=_to_float(info.get("marketCap")),
+        per=_to_float(per),
+        per_label=per_label,
+        pbr=_to_float(info.get("priceToBook")),
+        eps=_to_float(eps),
+        roe_pct=roe_pct,
+        div_yield_pct=div_pct,
+        beta=_to_float(info.get("beta")),
+        sector=info.get("sector") or None,
+        industry=info.get("industry") or None,
+        currency=currency,
+    )
+
+
+def _to_float(v) -> float | None:
+    if v is None:
+        return None
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return None
 
 
 def _months_to_yf_period(months: int) -> str:

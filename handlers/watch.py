@@ -245,8 +245,11 @@ async def _send_daily_report(context: ContextTypes.DEFAULT_TYPE) -> None:
         await context.bot.send_message(chat_id, f"❌ 분석 실패: {e}")
         return
 
-    chart_path, quote_text, indicator_text, ai_text = result
-    caption = f"{quote_text}\n\n{indicator_text}"
+    chart_path, quote_text, indicator_text, fundamentals_text, ai_text = result
+    parts = [quote_text, indicator_text]
+    if fundamentals_text:
+        parts.append(fundamentals_text)
+    caption = "\n\n".join(parts)
     try:
         with open(chart_path, "rb") as f:
             await context.bot.send_photo(
@@ -256,7 +259,8 @@ async def _send_daily_report(context: ContextTypes.DEFAULT_TYPE) -> None:
         with open(chart_path, "rb") as f:
             await context.bot.send_photo(chat_id=chat_id, photo=f)
         await context.bot.send_message(chat_id, caption)
-    await context.bot.send_message(chat_id, ai_text)
+    if ai_text:
+        await context.bot.send_message(chat_id, ai_text)
 
 
 def restore_daily_jobs(application, store: WatchStore, chat_id: int) -> None:

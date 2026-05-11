@@ -39,12 +39,16 @@ async def analyze_message(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
         await status.edit_text(f"❌ 분석 실패: {type(e).__name__}: {e}")
         return
 
-    chart_path, quote_text, indicator_text, _ai = result
+    chart_path, quote_text, indicator_text, fundamentals_text, _ai = result
     caption_parts = [quote_text, indicator_text]
+    if fundamentals_text:
+        caption_parts.append(fundamentals_text)
     fuzzy_hint = _fuzzy_hint(ticker)
     if fuzzy_hint:
         caption_parts.insert(0, fuzzy_hint)
-    caption_parts.append(f"💡 AI 전망이 필요하면 /ai {ticker.display_name}")
+    caption_parts.append(
+        f"💡 AI 전망 /ai {ticker.display_name}   |   용어 설명 /terms"
+    )
     caption = "\n\n".join(caption_parts)
 
     try:
@@ -89,7 +93,7 @@ def _fuzzy_hint(ticker: parser.Ticker) -> str | None:
 def _run_analysis(ticker: parser.Ticker, cfg, include_ai: bool = True) -> tuple:
     """Synchronous orchestration — runs in threadpool.
 
-    Returns (chart_path, quote_text, indicator_text, ai_text_or_None).
+    Returns (chart_path, quote_text, indicator_text, fundamentals_text, ai_text_or_None).
     Set include_ai=False to skip the Gemini call (faster, no quota use).
     """
     df = fetcher.fetch_history(ticker, months=6)
@@ -105,6 +109,9 @@ def _run_analysis(ticker: parser.Ticker, cfg, include_ai: bool = True) -> tuple:
     quote_text = _format_quote(ticker, quote)
     indicator_text = _format_indicators(ind, quote.price)
 
+    fundamentals = fetcher.fetch_fundamentals(ticker)
+    fundamentals_text = _format_fundamentals(fundamentals) if fundamentals else ""
+
     ai_text = None
     if include_ai:
         ai_text = ai_analyst.analyze(
@@ -115,7 +122,7 @@ def _run_analysis(ticker: parser.Ticker, cfg, include_ai: bool = True) -> tuple:
             model_name=cfg.gemini_model,
         )
 
-    return chart_path, quote_text, indicator_text, ai_text
+    return chart_path, quote_text, indicator_text, fundamentals_text, ai_text
 
 
 def _format_quote(ticker: parser.Ticker, q) -> str:
@@ -148,3 +155,45 @@ def _format_indicators(ind, price: float) -> str:
     if ind.support is not None and ind.resistance is not None:
         extra.append(f"\n🎯 지지: {ind.support:,.2f} / 저항: {ind.resistance:,.2f}")
     return f"<b>🔍 기술적 분석</b>\n{body}{''.join(extra)}"
+
+
+def _format_fundamentals(f) -> str:
+    cur = f.currency
+    lines = ["<b>📐 펀더멘털</b>"]
+    if f.market_cap is not None:
+        lines.append(f"• 시가총액: {_humanize_money(f.market_cap, cur)}")
+    if f.per is not None:
+        lines.append(f"• {f.per_label}: {f.per:,.2f}배")
+    if f.pbr is not None:
+        lines.append(f"• PBR: {f.pbr:,.2f}배")
+    if f.eps is not None:
+        eps_fmt = f"{f.eps:,.0f}" if cur == "KRW" else f"{f.eps:,.2f}"
+        lines.append(f"• EPS: {eps_fmt} {cur}")
+    if f.roe_pct is not None:
+        lines.append(f"• ROE: {f.roe_pct:.2f}%")
+    if f.div_yield_pct is not None:
+        lines.append(f"• 배당수익률: {f.div_yield_pct:.2f}%")
+    if f.beta is not None:
+        lines.append(f"• 베타: {f.beta:.2f}")
+    if f.sector:
+        sector = f"{f.sector} / {f.industry}" if f.industry else f.sector
+        lines.append(f"• 업종: {sector}")
+    return "\n".join(lines) if len(lines) > 1 else ""
+
+
+def _humanize_money(value: float, currency: str) -> str:
+    """Format big numbers in Korean (조/억) for KRW, B/M for USD."""
+    if currency == "KRW":
+        if value >= 1e12:
+            return f"{value / 1e12:,.2f}조 KRW"
+        if value >= 1e8:
+            return f"{value / 1e8:,.0f}억 KRW"
+        return f"{value:,.0f} KRW"
+    # USD / others
+    if value >= 1e12:
+        return f"${value / 1e12:,.2f}T"
+    if value >= 1e9:
+        return f"${value / 1e9:,.2f}B"
+    if value >= 1e6:
+        return f"${value / 1e6:,.2f}M"
+    return f"${value:,.0f}"

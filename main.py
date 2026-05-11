@@ -19,6 +19,7 @@ from handlers import watch as watch_handlers
 from handlers.ai import ai_command
 from handlers.command import help_command, start_command
 from handlers.message import analyze_message
+from handlers.terms import terms_command
 from monitor import scheduler
 from monitor.store import WatchStore
 
@@ -49,6 +50,9 @@ def main() -> None:
 
     # AI analysis (separate from default ticker query, to save Gemini quota)
     app.add_handler(CommandHandler("ai", ai_command, filters=only_me))
+
+    # Glossary
+    app.add_handler(CommandHandler("terms", terms_command, filters=only_me))
 
     # Watch commands. Telegram only allows ASCII slash commands,
     # so Korean names like /등록 cannot be registered as commands.
