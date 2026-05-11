@@ -58,33 +58,58 @@ def _krx_records() -> tuple[_Record, ...]:
         import FinanceDataReader as fdr
     except ImportError:
         return ()
-    try:
-        df = fdr.StockListing("KRX")
-    except Exception:
-        return ()
-    if df is None or df.empty:
-        return ()
 
     out: list[_Record] = []
-    for _, row in df.iterrows():
-        code = str(row.get("Code", "")).strip()
-        name = str(row.get("Name", "")).strip()
-        market = str(row.get("Market", "KOSPI")).strip().upper()
-        if not code or not name:
-            continue
-        marcap_raw = row.get("Marcap")
-        try:
-            marcap = int(marcap_raw) if marcap_raw is not None else 0
-        except (TypeError, ValueError):
-            marcap = 0
-        out.append(
-            _Record(
-                name=name,
-                code=code,
-                market=("KOSDAQ" if "KOSDAQ" in market else "KOSPI"),
-                marcap=marcap,
-            )
-        )
+
+    # Regular stocks (KOSPI / KOSDAQ)
+    try:
+        df = fdr.StockListing("KRX")
+        if df is not None and not df.empty:
+            for _, row in df.iterrows():
+                code = str(row.get("Code", "")).strip()
+                name = str(row.get("Name", "")).strip()
+                market = str(row.get("Market", "KOSPI")).strip().upper()
+                if not code or not name:
+                    continue
+                marcap_raw = row.get("Marcap")
+                try:
+                    marcap = int(marcap_raw) if marcap_raw is not None else 0
+                except (TypeError, ValueError):
+                    marcap = 0
+                out.append(
+                    _Record(
+                        name=name,
+                        code=code,
+                        market=("KOSDAQ" if "KOSDAQ" in market else "KOSPI"),
+                        marcap=marcap,
+                    )
+                )
+    except Exception:
+        pass
+
+    # ETFs are excluded from "KRX" listing — fetch separately.
+    # All Korean ETFs are listed on KRX, so .KS suffix works via yfinance.
+    try:
+        etf_df = fdr.StockListing("ETF/KR")
+        if etf_df is not None and not etf_df.empty:
+            seen_codes = {r.code for r in out}
+            for _, row in etf_df.iterrows():
+                code = str(row.get("Symbol", "")).strip()
+                name = str(row.get("Name", "")).strip()
+                if not code or not name or code in seen_codes:
+                    continue
+                marcap_raw = row.get("MarCap")
+                try:
+                    marcap = int(marcap_raw) if marcap_raw is not None else 0
+                except (TypeError, ValueError):
+                    marcap = 0
+                out.append(
+                    _Record(name=name, code=code, market="KOSPI", marcap=marcap)
+                )
+                seen_codes.add(code)
+    except Exception:
+        pass
+
     return tuple(out)
 
 
@@ -95,6 +120,18 @@ def _krx_lookup() -> dict[str, _Record]:
     for rec in _krx_records():
         out[rec.name] = rec
         out[rec.code] = rec
+    return out
+
+
+@lru_cache(maxsize=1)
+def _krx_lookup_normalized() -> dict[str, _Record]:
+    """Lookup keyed by name with spaces stripped + uppercased.
+    Catches input like 'KODEX200' or 'kodex 200'."""
+    out: dict[str, _Record] = {}
+    # Sort by marcap desc so collisions favor the larger fund.
+    for rec in sorted(_krx_records(), key=lambda r: -r.marcap):
+        key = rec.name.replace(" ", "").upper()
+        out.setdefault(key, rec)
     return out
 
 
@@ -143,33 +180,45 @@ def parse(text: str) -> Ticker | None:
             raw_input=raw,
         )
 
-    # 3. Korean text → KRX
-    if KOREAN_RE.search(raw):
-        # 3a. Exact match
-        if raw in lookup:
-            return _build_ticker(lookup[raw], raw, fuzzy=False, alternates=[])
+    # 3. Exact KRX listing match (works for any script — catches
+    # English ETF names like "KODEX 200" without going to US fallback)
+    if raw in lookup:
+        return _build_ticker(lookup[raw], raw, fuzzy=False, alternates=[])
 
-        # 3b. Substring match (case/whitespace-insensitive)
-        needle = raw.replace(" ", "")
+    # 4. Normalized exact match (case + whitespace insensitive).
+    # Handles "kodex 200", "KODEX200", "삼성 전자", etc.
+    norm = raw.replace(" ", "").upper()
+    norm_lookup = _krx_lookup_normalized()
+    if norm in norm_lookup:
+        rec = norm_lookup[norm]
+        return _build_ticker(rec, raw, fuzzy=(rec.name != raw), alternates=[])
+
+    # 5. Substring match. For Korean input always; for English-only
+    # input only when the query is long enough to avoid spurious matches
+    # (e.g. "KO" shouldn't grab "KODEX 200").
+    has_korean = bool(KOREAN_RE.search(raw))
+    if has_korean or len(norm) >= 4:
         matches = [
             rec for rec in _krx_records()
-            if needle in rec.name.replace(" ", "")
+            if norm in rec.name.replace(" ", "").upper()
         ]
-        if not matches:
-            return None
-        # Sort: exact > prefix > substring; then by marcap desc; then shorter name.
-        matches.sort(
-            key=lambda r: (
-                0 if r.name == raw else (1 if r.name.startswith(raw) else 2),
-                -r.marcap,
-                len(r.name),
+        if matches:
+            matches.sort(
+                key=lambda r: (
+                    0 if r.name == raw else (1 if r.name.startswith(raw) else 2),
+                    -r.marcap,
+                    len(r.name),
+                )
             )
-        )
-        best = matches[0]
-        alternates = matches[1 : 1 + MAX_ALTERNATIVES]
-        return _build_ticker(best, raw, fuzzy=(best.name != raw), alternates=alternates)
+            best = matches[0]
+            alternates = matches[1 : 1 + MAX_ALTERNATIVES]
+            return _build_ticker(best, raw, fuzzy=True, alternates=alternates)
 
-    # 4. Default: US ticker (yfinance accepts the symbol verbatim)
+    # If input has Korean but nothing matched, give up (don't try US).
+    if has_korean:
+        return None
+
+    # 6. Default: US ticker (yfinance accepts the symbol verbatim)
     return Ticker(
         market="US",
         symbol=upper,
