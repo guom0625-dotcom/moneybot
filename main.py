@@ -16,6 +16,7 @@ from telegram.ext import (
 
 from config import load
 from handlers import watch as watch_handlers
+from handlers.ai import ai_command
 from handlers.command import help_command, start_command
 from handlers.message import analyze_message
 from monitor import scheduler
@@ -45,6 +46,10 @@ def main() -> None:
     # Basic commands
     app.add_handler(CommandHandler("start", start_command, filters=only_me))
     app.add_handler(CommandHandler("help", help_command, filters=only_me))
+
+    # AI analysis (separate from default ticker query, to save Gemini quota)
+    app.add_handler(CommandHandler("ai", ai_command, filters=only_me))
+    app.add_handler(CommandHandler("전망", ai_command, filters=only_me))
 
     # Watch commands (Korean slash commands; Telegram allows unicode)
     app.add_handler(CommandHandler("등록", watch_handlers.register, filters=only_me))

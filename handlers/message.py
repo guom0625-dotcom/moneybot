@@ -1,4 +1,7 @@
-"""Free-text message handler — the main analysis flow."""
+"""Free-text message handler — basic analysis (no AI, fast).
+
+For AI-powered analysis use /ai (or /전망) — see handlers/ai.py.
+"""
 from __future__ import annotations
 
 import asyncio
@@ -26,28 +29,26 @@ async def analyze_message(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
         return
 
     status = await update.message.reply_text(
-        f"🔍 {ticker.display_name} 분석 중... 잠시만 기다려주세요."
+        f"🔍 {ticker.display_name} 조회 중..."
     )
 
     try:
-        # All blocking work runs in threadpool so we don't choke the asyncio loop.
-        result = await asyncio.to_thread(_run_analysis, ticker, cfg)
+        result = await asyncio.to_thread(_run_analysis, ticker, cfg, False)
     except Exception as e:
         logger.exception("Analysis failed for %s", ticker)
         await status.edit_text(f"❌ 분석 실패: {type(e).__name__}: {e}")
         return
 
-    chart_path, quote_text, indicator_text, ai_text = result
+    chart_path, quote_text, indicator_text, _ai = result
+    caption = f"{quote_text}\n\n{indicator_text}\n\n💡 AI 전망이 필요하면 /ai {ticker.display_name}"
 
-    caption = f"{quote_text}\n\n{indicator_text}"
     try:
         with open(chart_path, "rb") as f:
             await update.message.reply_photo(
                 photo=f, caption=caption, parse_mode=ParseMode.HTML
             )
-    except Exception as e:
+    except Exception:
         logger.exception("Photo send failed")
-        # Fall back to plain text if Telegram rejects HTML / caption.
         try:
             with open(chart_path, "rb") as f:
                 await update.message.reply_photo(photo=f)
@@ -56,12 +57,6 @@ async def analyze_message(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
             logger.exception("Plain photo send also failed")
             await status.edit_text(f"❌ 차트 전송 실패: {type(e2).__name__}: {e2}")
             return
-
-    try:
-        await update.message.reply_text(ai_text)
-    except Exception as e:
-        logger.exception("AI text send failed")
-        await update.message.reply_text(f"⚠️ AI 분석 전송 실패: {type(e).__name__}: {e}")
 
     try:
         await status.delete()
@@ -75,8 +70,12 @@ def _strip_html(text: str) -> str:
     return re.sub(r"<[^>]+>", "", text)
 
 
-def _run_analysis(ticker: parser.Ticker, cfg) -> tuple:
-    """Synchronous orchestration — runs in threadpool."""
+def _run_analysis(ticker: parser.Ticker, cfg, include_ai: bool = True) -> tuple:
+    """Synchronous orchestration — runs in threadpool.
+
+    Returns (chart_path, quote_text, indicator_text, ai_text_or_None).
+    Set include_ai=False to skip the Gemini call (faster, no quota use).
+    """
     df = fetcher.fetch_history(ticker, months=6)
     if df is None or df.empty:
         raise RuntimeError("데이터를 가져오지 못했습니다.")
@@ -90,13 +89,15 @@ def _run_analysis(ticker: parser.Ticker, cfg) -> tuple:
     quote_text = _format_quote(ticker, quote)
     indicator_text = _format_indicators(ind, quote.price)
 
-    ai_text = ai_analyst.analyze(
-        ticker=ticker,
-        quote=quote,
-        ind=ind,
-        api_key=cfg.gemini_api_key,
-        model_name=cfg.gemini_model,
-    )
+    ai_text = None
+    if include_ai:
+        ai_text = ai_analyst.analyze(
+            ticker=ticker,
+            quote=quote,
+            ind=ind,
+            api_key=cfg.gemini_api_key,
+            model_name=cfg.gemini_model,
+        )
 
     return chart_path, quote_text, indicator_text, ai_text
 

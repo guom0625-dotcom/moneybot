@@ -8,26 +8,29 @@ from telegram.ext import ContextTypes
 async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     await update.message.reply_text(
         "👋 안녕하세요! 종목 분석 봇입니다.\n\n"
-        "종목명이나 티커를 보내주세요:\n"
-        "• 한국 주식: 삼성전자, 005930\n"
-        "• 미국 주식: AAPL, TSLA\n"
-        "• 코인: BTC, ETH\n\n"
-        "/help 로 사용법을 볼 수 있습니다."
+        "▶ 종목명/티커를 보내면 차트 + 시세 + 지표를 보여드립니다.\n"
+        "  예: 삼성전자 / 005930 / AAPL / BTC\n\n"
+        "▶ AI 뉴스 기반 전망: /ai <종목>\n\n"
+        "/help 로 전체 사용법을 볼 수 있습니다."
     )
 
 
 async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     await update.message.reply_text(
         "📖 사용법\n\n"
-        "▶ 즉시 분석 — 종목명/티커만 보내세요\n"
+        "▶ 즉시 시세 — 종목명/티커만 보내세요\n"
         "  • 삼성전자  /  005930\n"
         "  • AAPL  /  TSLA\n"
-        "  • BTC  /  비트코인\n\n"
+        "  • BTC  /  비트코인\n"
+        "  → 차트 + 시세 + 기술적 지표 (AI 분석 X)\n\n"
+        "▶ AI 뉴스 기반 전망\n"
+        "  /ai <종목>     예) /ai 삼성전자\n"
+        "  /전망 <종목>   (한국어 별칭)\n\n"
         "▶ 모니터링\n"
         "  /등록 <종목> <조건>\n"
         "    예) /등록 삼성전자 75000     ← 목표가 도달 알림\n"
         "    예) /등록 BTC 3%             ← ±3% 급등락 알림\n"
-        "    예) /등록 AAPL 매일 09:00    ← 정기 리포트\n"
+        "    예) /등록 AAPL 매일 09:00    ← 정기 리포트 (AI 포함)\n"
         "  /모니터링                     ← 등록 목록\n"
         "  /해제 <id> | /해제 <종목>     ← 해제\n\n"
         "⚠️ 모든 정보는 참고용입니다."
