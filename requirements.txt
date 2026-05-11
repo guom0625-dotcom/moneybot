@@ -3,7 +3,7 @@ python-dotenv>=1.0.0
 
 # Data sources
 yfinance>=0.2.40
-pykrx>=1.0.45
+finance-datareader>=0.9.96
 pyupbit>=0.2.34
 
 # Charting

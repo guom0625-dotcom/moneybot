@@ -25,10 +25,9 @@ class Quote:
 
 
 def fetch_history(ticker: Ticker, months: int = 6) -> pd.DataFrame:
-    if ticker.market == "KRX":
-        return _fetch_krx(ticker.symbol, months)
-    if ticker.market == "US":
-        return _fetch_us(ticker.symbol, months)
+    if ticker.market in ("KRX", "US"):
+        symbol = ticker.yf_symbol or ticker.symbol
+        return _fetch_yf(symbol, months)
     if ticker.market == "COIN":
         return _fetch_coin(ticker.symbol, months)
     raise ValueError(f"Unknown market: {ticker.market}")
@@ -65,42 +64,15 @@ def fetch_quote(ticker: Ticker, df: pd.DataFrame | None = None) -> Quote:
     )
 
 
-# --- KRX ---------------------------------------------------------------
+# --- yfinance (KRX with .KS/.KQ, US plain) -----------------------------
 
-def _fetch_krx(code: str, months: int) -> pd.DataFrame:
-    from pykrx import stock
-
-    end = datetime.now()
-    start = end - timedelta(days=months * 31)
-    df = stock.get_market_ohlcv(
-        start.strftime("%Y%m%d"),
-        end.strftime("%Y%m%d"),
-        code,
-    )
-    # pykrx columns: 시가 고가 저가 종가 거래량 등락률
-    df = df.rename(
-        columns={
-            "시가": "Open",
-            "고가": "High",
-            "저가": "Low",
-            "종가": "Close",
-            "거래량": "Volume",
-        }
-    )[["Open", "High", "Low", "Close", "Volume"]]
-    df.index = pd.to_datetime(df.index)
-    return df
-
-
-# --- US ----------------------------------------------------------------
-
-def _fetch_us(symbol: str, months: int) -> pd.DataFrame:
+def _fetch_yf(symbol: str, months: int) -> pd.DataFrame:
     import yfinance as yf
 
     period = _months_to_yf_period(months)
     df = yf.download(symbol, period=period, interval="1d", progress=False, auto_adjust=False)
-    if df.empty:
-        return df
-    # yfinance returns MultiIndex columns when given a single symbol in some versions
+    if df is None or df.empty:
+        return pd.DataFrame()
     if isinstance(df.columns, pd.MultiIndex):
         df.columns = df.columns.get_level_values(0)
     return df[["Open", "High", "Low", "Close", "Volume"]]

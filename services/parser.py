@@ -19,9 +19,10 @@ Market = Literal["KRX", "US", "COIN"]
 @dataclass(frozen=True)
 class Ticker:
     market: Market
-    symbol: str          # canonical id used by the data fetcher
+    symbol: str          # canonical id shown to user (e.g., "005930", "AAPL", "KRW-BTC")
     display_name: str    # what we show to the user
     raw_input: str
+    yf_symbol: str | None = None  # yfinance lookup symbol (e.g., "005930.KS")
 
 
 # Common coin aliases. Anything else falls through to US ticker resolution.
@@ -50,31 +51,37 @@ KRX_CODE_RE = re.compile(r"^\d{6}$")
 
 
 @lru_cache(maxsize=1)
-def _krx_name_map() -> dict[str, str]:
-    """Build {name: ticker} lookup once. KOSPI + KOSDAQ."""
+def _krx_listing() -> dict[str, tuple[str, str]]:
+    """Return {name_or_code: (code, market)} where market is 'KOSPI'/'KOSDAQ'."""
     try:
-        from pykrx import stock
+        import FinanceDataReader as fdr
     except ImportError:
         return {}
 
-    name_to_code: dict[str, str] = {}
-    # pykrx requires a date; use a recent business date.
-    from datetime import datetime, timedelta
+    try:
+        df = fdr.StockListing("KRX")
+    except Exception:
+        return {}
 
-    for offset in range(0, 7):
-        date = (datetime.now() - timedelta(days=offset)).strftime("%Y%m%d")
-        try:
-            for market in ("KOSPI", "KOSDAQ"):
-                tickers = stock.get_market_ticker_list(date, market=market)
-                for code in tickers:
-                    name = stock.get_market_ticker_name(code)
-                    if name:
-                        name_to_code[name] = code
-            if name_to_code:
-                break
-        except Exception:
+    if df is None or df.empty:
+        return {}
+
+    out: dict[str, tuple[str, str]] = {}
+    for _, row in df.iterrows():
+        code = str(row.get("Code", "")).strip()
+        name = str(row.get("Name", "")).strip()
+        market = str(row.get("Market", "KOSPI")).strip().upper()
+        if not code or not name:
             continue
-    return name_to_code
+        market = "KOSDAQ" if "KOSDAQ" in market else "KOSPI"
+        out[name] = (code, market)
+        out[code] = (code, market)
+    return out
+
+
+def _krx_name_map() -> dict[str, str]:
+    """Backward-compat helper used by debug code: name -> code."""
+    return {k: v[0] for k, v in _krx_listing().items()}
 
 
 def parse(text: str) -> Ticker | None:
@@ -83,40 +90,49 @@ def parse(text: str) -> Ticker | None:
         return None
 
     upper = raw.upper()
+    listing = _krx_listing()
 
     # 1. KRX 6-digit code
     if KRX_CODE_RE.match(raw):
-        return Ticker(market="KRX", symbol=raw, display_name=raw, raw_input=raw)
+        market_kind = listing.get(raw, (raw, "KOSPI"))[1]
+        suffix = ".KQ" if market_kind == "KOSDAQ" else ".KS"
+        return Ticker(
+            market="KRX",
+            symbol=raw,
+            display_name=raw,
+            raw_input=raw,
+            yf_symbol=f"{raw}{suffix}",
+        )
 
     # 2. Coin alias
-    if upper in COIN_ALIASES:
+    coin_key = upper if upper in COIN_ALIASES else (raw if raw in COIN_ALIASES else None)
+    if coin_key:
         return Ticker(
             market="COIN",
-            symbol=COIN_ALIASES[upper],
-            display_name=upper if upper.isascii() else raw,
-            raw_input=raw,
-        )
-    if raw in COIN_ALIASES:
-        return Ticker(
-            market="COIN",
-            symbol=COIN_ALIASES[raw],
-            display_name=raw,
+            symbol=COIN_ALIASES[coin_key],
+            display_name=coin_key if coin_key.isascii() else raw,
             raw_input=raw,
         )
 
     # 3. Korean text → KRX by name
     if KOREAN_RE.search(raw):
-        names = _krx_name_map()
-        if raw in names:
+        if raw in listing:
+            code, market_kind = listing[raw]
+            suffix = ".KQ" if market_kind == "KOSDAQ" else ".KS"
             return Ticker(
                 market="KRX",
-                symbol=names[raw],
+                symbol=code,
                 display_name=raw,
                 raw_input=raw,
+                yf_symbol=f"{code}{suffix}",
             )
-        # try suffix-trimmed variants ("삼성전자우" handled directly above; here we
-        # only fall through if no exact match)
         return None
 
     # 4. Default: US ticker (yfinance accepts the symbol verbatim)
-    return Ticker(market="US", symbol=upper, display_name=upper, raw_input=raw)
+    return Ticker(
+        market="US",
+        symbol=upper,
+        display_name=upper,
+        raw_input=raw,
+        yf_symbol=upper,
+    )
