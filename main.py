@@ -18,8 +18,10 @@ from telegram.ext import (
 from config import load
 from handlers import watch as watch_handlers
 from handlers.ai import ai_command
+from handlers.brief import brief_command, schedule_daily_brief
 from handlers.command import help_command, start_command
 from handlers.message import analyze_message
+from handlers.theme import theme_command
 from handlers.photo import (
     CB_CANCEL,
     CB_MERGE,
@@ -80,6 +82,10 @@ def main() -> None:
     # Glossary
     app.add_handler(CommandHandler(["terms", "t"], terms_command, filters=only_me))
 
+    # Market briefing + theme
+    app.add_handler(CommandHandler(["brief", "m"], brief_command, filters=only_me))
+    app.add_handler(CommandHandler(["theme", "th"], theme_command, filters=only_me))
+
     # Portfolio
     app.add_handler(
         CommandHandler(["portfolio", "pf", "p"], portfolio_command, filters=only_me)
@@ -119,6 +125,10 @@ def main() -> None:
 
     # Restore daily-report jobs from disk
     watch_handlers.restore_daily_jobs(app, store, cfg.telegram_chat_id)
+
+    # Daily morning market brief (KST)
+    import os
+    schedule_daily_brief(app, os.getenv("BRIEF_TIME", "08:50"))
 
     logger.info(
         "Bot starting (chat_id=%s, watches=%d)",
