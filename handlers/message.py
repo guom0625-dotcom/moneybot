@@ -34,17 +34,45 @@ async def analyze_message(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
         result = await asyncio.to_thread(_run_analysis, ticker, cfg)
     except Exception as e:
         logger.exception("Analysis failed for %s", ticker)
-        await status.edit_text(f"❌ 분석 실패: {e}")
+        await status.edit_text(f"❌ 분석 실패: {type(e).__name__}: {e}")
         return
 
     chart_path, quote_text, indicator_text, ai_text = result
 
     caption = f"{quote_text}\n\n{indicator_text}"
-    with open(chart_path, "rb") as f:
-        await update.message.reply_photo(photo=f, caption=caption, parse_mode=ParseMode.HTML)
+    try:
+        with open(chart_path, "rb") as f:
+            await update.message.reply_photo(
+                photo=f, caption=caption, parse_mode=ParseMode.HTML
+            )
+    except Exception as e:
+        logger.exception("Photo send failed")
+        # Fall back to plain text if Telegram rejects HTML / caption.
+        try:
+            with open(chart_path, "rb") as f:
+                await update.message.reply_photo(photo=f)
+            await update.message.reply_text(_strip_html(caption))
+        except Exception as e2:
+            logger.exception("Plain photo send also failed")
+            await status.edit_text(f"❌ 차트 전송 실패: {type(e2).__name__}: {e2}")
+            return
 
-    await update.message.reply_text(ai_text)
-    await status.delete()
+    try:
+        await update.message.reply_text(ai_text)
+    except Exception as e:
+        logger.exception("AI text send failed")
+        await update.message.reply_text(f"⚠️ AI 분석 전송 실패: {type(e).__name__}: {e}")
+
+    try:
+        await status.delete()
+    except Exception:
+        pass
+
+
+def _strip_html(text: str) -> str:
+    import re
+
+    return re.sub(r"<[^>]+>", "", text)
 
 
 def _run_analysis(ticker: parser.Ticker, cfg) -> tuple:

@@ -1,7 +1,7 @@
-"""Gemini-powered narrative analysis.
+"""Gemini-powered narrative analysis (google-genai SDK).
 
-Key anti-hallucination rules:
-  * All numeric facts come from our own data fetcher and are injected verbatim.
+Anti-hallucination rules:
+  * Numeric facts come from our own data fetcher and are injected verbatim.
   * The model is told to never invent figures, only interpret what's given.
   * News context is gathered via Google Search Grounding so claims have sources.
 """
@@ -9,7 +9,8 @@ from __future__ import annotations
 
 import logging
 
-import google.generativeai as genai
+from google import genai
+from google.genai import types
 
 from services.analyzer import Indicators
 from services.fetcher import Quote
@@ -17,26 +18,16 @@ from services.parser import Ticker
 
 logger = logging.getLogger(__name__)
 
-_configured = False
-
-
-def _configure(api_key: str) -> None:
-    global _configured
-    if _configured:
-        return
-    genai.configure(api_key=api_key)
-    _configured = True
-
 
 SYSTEM_INSTRUCTION = (
     "당신은 한국어 금융 분석 보조 AI입니다. 사용자에게 투자 참고자료를 제공합니다.\n"
     "엄격한 규칙:\n"
     "1. 숫자(주가, 지표값, 재무 수치)는 입력으로 받은 데이터만 사용하세요. 절대 추정하거나 지어내지 마세요.\n"
-    "2. 뉴스 정보는 Google 검색으로 확인된 내용만 인용하세요.\n"
-    "3. 출력은 다음 두 섹션으로 작성하세요:\n"
-    "   📰 최근 뉴스 요약 — 검색된 핵심 뉴스 3~5개를 한 줄씩 (날짜와 출처 포함)\n"
-    "   🔮 전망 — 기술적 지표 해석 + 뉴스 기반 단기/중기 시각, 리스크 요인\n"
-    "4. 마지막 줄에 반드시 다음을 추가하세요: '⚠️ 본 분석은 참고용이며 투자 손실 책임은 본인에게 있습니다.'\n"
+    "2. 뉴스 정보는 Google 검색으로 확인된 내용만 인용하세요. 출처와 날짜를 명시하세요.\n"
+    "3. 출력 구조:\n"
+    "   📰 최근 뉴스 요약 — 검색된 핵심 뉴스 3~5개 (날짜·출처 포함)\n"
+    "   🔮 전망 — 기술적 지표 해석 + 뉴스 기반 시각, 리스크 요인\n"
+    "4. 마지막 줄에 반드시: '⚠️ 본 분석은 참고용이며 투자 손실 책임은 본인에게 있습니다.'\n"
     "5. 매수/매도를 단정적으로 권유하지 마세요."
 )
 
@@ -48,34 +39,45 @@ def analyze(
     api_key: str,
     model_name: str = "gemini-2.5-flash",
 ) -> str:
-    _configure(api_key)
-
     facts = _format_facts(ticker, quote, ind)
-
     prompt = (
-        f"{SYSTEM_INSTRUCTION}\n\n"
         f"분석 대상: {ticker.display_name} ({ticker.symbol})\n\n"
         f"[제공된 실제 데이터 — 이 숫자만 사용]\n{facts}\n\n"
-        f"위 데이터와 Google 검색으로 찾은 최근 뉴스를 바탕으로 분석을 작성해주세요."
+        "위 데이터와 Google 검색으로 찾은 최근 뉴스를 바탕으로 분석을 작성해주세요."
     )
 
+    client = genai.Client(api_key=api_key)
+
+    # First try with Google Search grounding.
     try:
-        model = genai.GenerativeModel(
-            model_name,
-            tools=[{"google_search": {}}],  # Grounding
+        response = client.models.generate_content(
+            model=model_name,
+            contents=prompt,
+            config=types.GenerateContentConfig(
+                system_instruction=SYSTEM_INSTRUCTION,
+                tools=[types.Tool(google_search=types.GoogleSearch())],
+            ),
         )
-        response = model.generate_content(prompt)
-        return (response.text or "").strip() or _fallback_message()
+        text = (response.text or "").strip()
+        if text:
+            return text
     except Exception as e:
-        logger.exception("Gemini call failed: %s", e)
-        # Retry without search grounding (older models / quota)
-        try:
-            model = genai.GenerativeModel(model_name)
-            response = model.generate_content(prompt)
-            return (response.text or "").strip() or _fallback_message()
-        except Exception as e2:
-            logger.exception("Gemini fallback also failed: %s", e2)
-            return _fallback_message()
+        logger.warning("Gemini grounded call failed: %s", e)
+
+    # Fallback without grounding.
+    try:
+        response = client.models.generate_content(
+            model=model_name,
+            contents=prompt,
+            config=types.GenerateContentConfig(system_instruction=SYSTEM_INSTRUCTION),
+        )
+        text = (response.text or "").strip()
+        if text:
+            return text + "\n\n(※ 뉴스 검색 미적용)"
+    except Exception as e:
+        logger.exception("Gemini fallback also failed: %s", e)
+
+    return _fallback_message()
 
 
 def _format_facts(ticker: Ticker, q: Quote, ind: Indicators) -> str:
