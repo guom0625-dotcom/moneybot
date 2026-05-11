@@ -9,6 +9,7 @@ matplotlib.use("Agg")  # headless: no display required (Termux/server)
 from telegram import Update
 from telegram.ext import (
     Application,
+    CallbackQueryHandler,
     CommandHandler,
     MessageHandler,
     filters,
@@ -19,6 +20,13 @@ from handlers import watch as watch_handlers
 from handlers.ai import ai_command
 from handlers.command import help_command, start_command
 from handlers.message import analyze_message
+from handlers.photo import (
+    CB_CANCEL,
+    CB_CONFIRM,
+    cancel_callback,
+    confirm_callback,
+    photo_handler,
+)
 from handlers.portfolio import buy_command, portfolio_command, sell_command
 from handlers.terms import terms_command
 from monitor import scheduler
@@ -80,6 +88,11 @@ def main() -> None:
     app.add_handler(
         MessageHandler(filters.TEXT & ~filters.COMMAND & only_me, analyze_message)
     )
+
+    # Portfolio screenshot import
+    app.add_handler(MessageHandler(filters.PHOTO & only_me, photo_handler))
+    app.add_handler(CallbackQueryHandler(confirm_callback, pattern=f"^{CB_CONFIRM}$"))
+    app.add_handler(CallbackQueryHandler(cancel_callback, pattern=f"^{CB_CANCEL}$"))
 
     # Periodic price/change check
     app.job_queue.run_repeating(
