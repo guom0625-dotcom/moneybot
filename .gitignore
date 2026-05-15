@@ -19,6 +19,8 @@ ENV/
 
 # Data / runtime
 data/*.json
+data/*.pickle
+data/*.xml
 !data/.gitkeep
 charts/
 logs/

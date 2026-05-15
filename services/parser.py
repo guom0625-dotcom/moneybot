@@ -1,12 +1,13 @@
 """Parse user input into a normalized ticker with market type.
 
 Detection priority:
-  1. Pure 6-digit number       → KRX stock
-  2. Coin alias (BTC, ETH ...) → Upbit (KRW-XXX)
-  3. Korean text               → KRX stock:
-        a) exact name match
-        b) substring match → highest market-cap candidate
-  4. Otherwise                 → US ticker (yfinance)
+  1. Pure 6-digit number             → KRX stock
+  2. Coin alias (BTC, ETH ...)       → Upbit (KRW-XXX)
+  3. Exact KRX name match
+  4. Normalized KRX match (case/space insensitive)
+  5. US famous stock alias (테슬라 → TSLA, 애플 → AAPL …)
+  6. KRX substring match (Korean: any length; English: ≥4 chars)
+  7. Otherwise                       → US ticker (yfinance verbatim)
 """
 from __future__ import annotations
 
@@ -36,6 +37,83 @@ COIN_ALIASES: dict[str, str] = {
     "DOT": "KRW-DOT", "LINK": "KRW-LINK", "TRX": "KRW-TRX", "BNB": "KRW-BNB",
     "비트코인": "KRW-BTC", "이더리움": "KRW-ETH", "리플": "KRW-XRP",
     "솔라나": "KRW-SOL", "도지코인": "KRW-DOGE",
+}
+
+# Famous US stocks by Korean common name. Checked AFTER exact KRX match but
+# BEFORE substring match — so '테슬라' goes to TSLA instead of grabbing
+# 'TIGER 미국테슬라' ETF. Also handles common English colloquials.
+US_NAME_ALIASES: dict[str, str] = {
+    # 빅테크
+    "애플": "AAPL", "APPLE": "AAPL",
+    "마이크로소프트": "MSFT", "MS": "MSFT", "마소": "MSFT",
+    "구글": "GOOGL", "알파벳": "GOOGL", "GOOGLE": "GOOGL",
+    "아마존": "AMZN", "AMAZON": "AMZN",
+    "메타": "META", "페이스북": "META", "FACEBOOK": "META",
+    "테슬라": "TSLA", "TESLA": "TSLA",
+    "엔비디아": "NVDA", "NVIDIA": "NVDA",
+    "넷플릭스": "NFLX", "NETFLIX": "NFLX",
+    # 반도체
+    "인텔": "INTC", "INTEL": "INTC",
+    "AMD": "AMD",
+    "퀄컴": "QCOM",
+    "브로드컴": "AVGO",
+    "TSMC": "TSM", "타이완반도체": "TSM",
+    "마이크론": "MU",
+    "어플라이드": "AMAT", "어플라이드머티리얼즈": "AMAT",
+    # 소프트웨어/SaaS
+    "오라클": "ORCL", "ORACLE": "ORCL",
+    "어도비": "ADBE", "ADOBE": "ADBE",
+    "세일즈포스": "CRM",
+    "팔란티어": "PLTR",
+    "스노우플레이크": "SNOW",
+    "서비스나우": "NOW",
+    # 금융
+    "JP모건": "JPM", "제이피모건": "JPM",
+    "골드만삭스": "GS",
+    "모건스탠리": "MS",  # NOTE: collides with Microsoft alias above; MS→MSFT wins
+    "뱅크오브아메리카": "BAC", "BOA": "BAC",
+    "웰스파고": "WFC",
+    "씨티": "C", "씨티그룹": "C",
+    "버크셔": "BRK-B", "버크셔해서웨이": "BRK-B",
+    "비자": "V", "VISA": "V",
+    "마스터카드": "MA",
+    "페이팔": "PYPL", "PAYPAL": "PYPL",
+    # 소비재
+    "월마트": "WMT", "WALMART": "WMT",
+    "코스트코": "COST", "COSTCO": "COST",
+    "타겟": "TGT",
+    "스타벅스": "SBUX", "STARBUCKS": "SBUX",
+    "맥도날드": "MCD",
+    "코카콜라": "KO",
+    "펩시": "PEP", "펩시코": "PEP",
+    "나이키": "NKE", "NIKE": "NKE",
+    "디즈니": "DIS", "DISNEY": "DIS",
+    # 헬스케어
+    "존슨앤존슨": "JNJ", "JNJ": "JNJ",
+    "화이자": "PFE", "PFIZER": "PFE",
+    "모더나": "MRNA",
+    "일라이릴리": "LLY", "릴리": "LLY",
+    "유나이티드헬스": "UNH",
+    # 산업/에너지
+    "보잉": "BA", "BOEING": "BA",
+    "록히드마틴": "LMT",
+    "캐터필러": "CAT",
+    "GE": "GE", "제너럴일렉트릭": "GE",
+    "엑손모빌": "XOM", "엑손": "XOM",
+    "셰브론": "CVX",
+    # 기타 인기
+    "우버": "UBER", "UBER": "UBER",
+    "에어비앤비": "ABNB", "AIRBNB": "ABNB",
+    "쇼피파이": "SHOP",
+    "스포티파이": "SPOT",
+    "리비안": "RIVN",
+    "루시드": "LCID",
+    # 인기 미장 ETF (한글로 자주 검색)
+    "QQQ": "QQQ", "나스닥100": "QQQ", "나스닥지수": "QQQ",
+    "SPY": "SPY", "S&P500": "SPY", "에스앤피": "SPY",
+    "VOO": "VOO",
+    "SOXL": "SOXL", "SOXX": "SOXX",
+    "TQQQ": "TQQQ",
 }
 
 KOREAN_RE = re.compile(r"[가-힣]")
@@ -193,7 +271,24 @@ def parse(text: str) -> Ticker | None:
         rec = norm_lookup[norm]
         return _build_ticker(rec, raw, fuzzy=(rec.name != raw), alternates=[])
 
-    # 5. Substring match. For Korean input always; for English-only
+    # 5. Famous US stock by Korean common name. Must come BEFORE substring
+    # match — otherwise "테슬라" gets caught by KRX ETFs like "TIGER 미국테슬라".
+    alias_key = raw if raw in US_NAME_ALIASES else (
+        upper if upper in US_NAME_ALIASES else None
+    )
+    if alias_key:
+        ticker_sym = US_NAME_ALIASES[alias_key]
+        # Show the user's input alongside the resolved ticker for confirmation.
+        display = f"{ticker_sym} ({raw})" if raw != ticker_sym else ticker_sym
+        return Ticker(
+            market="US",
+            symbol=ticker_sym,
+            display_name=display,
+            raw_input=raw,
+            yf_symbol=ticker_sym,
+        )
+
+    # 6. Substring match. For Korean input always; for English-only
     # input only when the query is long enough to avoid spurious matches
     # (e.g. "KO" shouldn't grab "KODEX 200").
     has_korean = bool(KOREAN_RE.search(raw))
@@ -218,7 +313,7 @@ def parse(text: str) -> Ticker | None:
     if has_korean:
         return None
 
-    # 6. Default: US ticker (yfinance accepts the symbol verbatim)
+    # 7. Default: US ticker (yfinance accepts the symbol verbatim)
     return Ticker(
         market="US",
         symbol=upper,

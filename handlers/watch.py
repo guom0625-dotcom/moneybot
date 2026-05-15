@@ -21,6 +21,14 @@ KST = ZoneInfo("Asia/Seoul")
 DAILY_RE = re.compile(r"^매일\s+(\d{1,2}):(\d{2})$")
 PERCENT_RE = re.compile(r"^(\d+(?:\.\d+)?)\s*%$")
 NUMBER_RE = re.compile(r"^\d+(?:\.\d+)?$")
+# Price target with explicit direction:
+#   75000+ / 75000above / 75000이상  → above
+#   75000- / 75000below / 75000이하  → below
+PRICE_DIR_RE = re.compile(
+    r"^(?P<num>\d+(?:\.\d+)?)\s*(?P<dir>이상|이하|위|아래|above|below|\+|-)$"
+)
+DIR_ABOVE = {"이상", "위", "above", "+"}
+DIR_BELOW = {"이하", "아래", "below", "-"}
 
 
 # --- /등록 -------------------------------------------------------------
@@ -29,7 +37,9 @@ async def register(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """
     /등록 <종목> <조건>
       <조건>:
-        75000        → 목표가 (현재가 기준 자동으로 above/below 결정)
+        75000        → 목표가 (현재가 기준 자동 above/below 판단)
+        75000 이상   → 목표가 이상 (75000+, 75000above 도 OK)
+        75000 이하   → 목표가 이하 (75000-, 75000below 도 OK)
         3%           → 등락률 임계치 (절댓값)
         매일 09:00   → 정기 리포트
     """
@@ -37,11 +47,13 @@ async def register(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if len(args) < 2:
         await update.message.reply_text(
             "사용법:\n"
-            "/등록 <종목> <조건>\n\n"
+            "/watch <종목> <조건>\n\n"
             "예시:\n"
-            "  /등록 삼성전자 75000\n"
-            "  /등록 BTC 3%\n"
-            "  /등록 AAPL 매일 09:00"
+            "  /watch 삼성전자 75000          → 자동 판단\n"
+            "  /watch 삼성전자 75000 이상     → 75K 도달/돌파 시\n"
+            "  /watch 삼성전자 70000 이하     → 70K 하락 시 (스탑로스)\n"
+            "  /watch BTC 3%                  → ±3% 급등락\n"
+            "  /watch AAPL 매일 09:00         → 매일 리포트"
         )
         return
 
@@ -98,21 +110,40 @@ async def register(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         )
         return
 
-    # 3) Price target?
-    if NUMBER_RE.match(rest):
+    # 3) Price target with explicit direction (75000+, 75000 이상, 75000 이하 ...)
+    rest_no_space = rest.replace(" ", "")
+    target: float | None = None
+    direction: str | None = None  # explicit direction if provided
+
+    m = PRICE_DIR_RE.match(rest_no_space)
+    if m:
+        target = float(m.group("num"))
+        d = m.group("dir")
+        direction = "above" if d in DIR_ABOVE else "below"
+    elif NUMBER_RE.match(rest):
         target = float(rest)
-        # Direction inferred from current price.
-        try:
-            quote = fetcher.fetch_quote(ticker)
-            direction = "above" if target > quote.price else "below"
-            current_str = fmt_money(quote.price, quote.currency)
-        except Exception as e:
-            logger.warning("Quote fetch failed during register: %s", e)
-            await update.message.reply_text(
-                "⚠️ 현재가 조회 실패 — 일단 'above'로 등록합니다."
-            )
-            direction = "above"
-            current_str = "?"
+
+    if target is not None:
+        current_str = "?"
+        if direction is None:
+            # No explicit direction — infer from current price.
+            try:
+                quote = fetcher.fetch_quote(ticker)
+                direction = "above" if target > quote.price else "below"
+                current_str = fmt_money(quote.price, quote.currency)
+            except Exception as e:
+                logger.warning("Quote fetch failed during register: %s", e)
+                await update.message.reply_text(
+                    "⚠️ 현재가 조회 실패 — 일단 'above'로 등록합니다."
+                )
+                direction = "above"
+        else:
+            # Explicit direction — fetch current price for display only.
+            try:
+                quote = fetcher.fetch_quote(ticker)
+                current_str = fmt_money(quote.price, quote.currency)
+            except Exception:
+                pass
 
         watch = store.add(
             {
@@ -123,7 +154,7 @@ async def register(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
                 "created_at": datetime.now().isoformat(timespec="seconds"),
             }
         )
-        target_str = f"{target:,.0f}" if direction in ("above", "below") else str(target)
+        target_str = f"{target:,.0f}"
         await update.message.reply_text(
             f"✅ 목표가 알림 등록 #{watch.id}\n"
             f"종목: {ticker.display_name} ({ticker.symbol})\n"

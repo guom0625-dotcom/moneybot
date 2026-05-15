@@ -2,15 +2,52 @@
 
 Returns a pandas DataFrame with columns: Open, High, Low, Close, Volume
 indexed by date. Plus a Quote with current snapshot.
+
+For KRX current quotes, KIS API (real-time, ~0 delay) is tried first when
+configured. yfinance (15-20 min delay) is the fallback. Historical data
+still comes from yfinance regardless.
 """
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 import pandas as pd
 
 from services.parser import Ticker
+
+logger = logging.getLogger(__name__)
+
+# KIS client singleton (lazy)
+_kis_client = None
+_kis_checked = False
+
+
+def _get_kis_client():
+    """Return a KisClient if KIS_APP_KEY/SECRET are set, else None.
+    Cached so we don't re-read env on every quote call."""
+    global _kis_client, _kis_checked
+    if _kis_checked:
+        return _kis_client
+    _kis_checked = True
+    try:
+        from config import load
+        cfg = load()
+        if not (cfg.kis_app_key and cfg.kis_app_secret):
+            return None
+        from services.kis import KisClient
+        _kis_client = KisClient(
+            cfg.kis_app_key,
+            cfg.kis_app_secret,
+            env=cfg.kis_env,
+            token_cache_path=cfg.data_dir / "kis_token.json",
+        )
+        logger.info("KIS client enabled (env=%s)", cfg.kis_env)
+    except Exception as e:
+        logger.warning("KIS client init failed, falling back to yfinance: %s", e)
+        _kis_client = None
+    return _kis_client
 
 
 @dataclass
@@ -49,6 +86,37 @@ def fetch_history(ticker: Ticker, months: int = 6) -> pd.DataFrame:
 
 
 def fetch_quote(ticker: Ticker, df: pd.DataFrame | None = None) -> Quote:
+    # KIS real-time for KRX. Use it even when caller provided history df —
+    # df comes from yfinance (15-20 min delay), so its last row is stale for
+    # current-quote purposes. Use KIS for price/change/volume, df only for
+    # 52-week high/low (which KIS inquire-price doesn't return).
+    if ticker.market == "KRX":
+        client = _get_kis_client()
+        if client is not None:
+            try:
+                kq = client.get_quote(ticker.symbol)
+                high_52w = low_52w = None
+                if df is not None and not df.empty:
+                    cutoff = df.index.max() - pd.Timedelta(days=365)
+                    last_year = df[df.index >= cutoff]
+                    if not last_year.empty:
+                        high_52w = float(last_year["High"].max())
+                        low_52w = float(last_year["Low"].min())
+                return Quote(
+                    price=kq.price,
+                    change=kq.change_value,
+                    change_pct=kq.change_pct,
+                    volume=float(kq.volume),
+                    high_52w=high_52w,
+                    low_52w=low_52w,
+                    currency="KRW",
+                )
+            except Exception as e:
+                logger.warning(
+                    "KIS quote failed for %s, fallback to yfinance: %s",
+                    ticker.symbol, e,
+                )
+
     if df is None:
         df = fetch_history(ticker, months=12)
     if df is None or df.empty:

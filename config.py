@@ -23,7 +23,8 @@ def _required(key: str) -> str:
 @dataclass(frozen=True)
 class Config:
     telegram_bot_token: str
-    telegram_chat_id: int
+    telegram_chat_id: int               # owner — full access (read + write)
+    telegram_guest_ids: tuple[int, ...]  # read-only allowed users
     gemini_api_key: str
     gemini_model: str           # primary model (kept for backward-compat)
     gemini_models: list[str]    # fallback chain in priority order
@@ -31,6 +32,7 @@ class Config:
     kis_app_key: str | None
     kis_app_secret: str | None
     kis_account_no: str | None
+    kis_env: str               # "real" | "mock"
 
     upbit_access_key: str | None
     upbit_secret_key: str | None
@@ -60,15 +62,22 @@ def load() -> Config:
             ordered.append(m)
             seen.add(m)
 
+    guest_str = os.getenv("TELEGRAM_GUEST_IDS", "")
+    guest_ids = tuple(
+        int(x.strip()) for x in guest_str.split(",") if x.strip()
+    )
+
     return Config(
         telegram_bot_token=_required("TELEGRAM_BOT_TOKEN"),
         telegram_chat_id=int(_required("TELEGRAM_CHAT_ID")),
+        telegram_guest_ids=guest_ids,
         gemini_api_key=_required("GEMINI_API_KEY"),
         gemini_model=primary,
         gemini_models=ordered,
         kis_app_key=os.getenv("KIS_APP_KEY") or None,
         kis_app_secret=os.getenv("KIS_APP_SECRET") or None,
         kis_account_no=os.getenv("KIS_ACCOUNT_NO") or None,
+        kis_env=(os.getenv("KIS_ENV") or "real").lower(),
         upbit_access_key=os.getenv("UPBIT_ACCESS_KEY") or None,
         upbit_secret_key=os.getenv("UPBIT_SECRET_KEY") or None,
         dart_api_key=os.getenv("DART_API_KEY") or None,

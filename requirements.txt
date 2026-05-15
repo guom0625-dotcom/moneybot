@@ -5,6 +5,9 @@ python-dotenv>=1.0.0
 yfinance>=0.2.40
 finance-datareader>=0.9.96
 pyupbit>=0.2.34
+# pykrx is used ONLY for foreign/institutional trading flows
+# (its ticker-listing endpoints are broken; we use FDR for those).
+pykrx>=1.0.45
 
 # Charting
 matplotlib>=3.8.0

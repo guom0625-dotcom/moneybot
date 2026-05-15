@@ -142,9 +142,10 @@ def _build_summary(positions: list[Position]) -> str:
             cur_fmt = _fmt_price(p.current_price, ccy)
             pnl_fmt = _fmt_price(abs(p.pnl or 0), ccy)
             sign = "+" if (p.pnl or 0) >= 0 else "-"
+            pct_str = f"{p.pnl_pct:+.2f}%" if p.pnl_pct is not None else "평단 미입력"
             lines.append(
                 f"{arrow} <b>{p.symbol_text}</b> × {qty_fmt}\n"
-                f"   현재가 {cur_fmt}  ({sign}{pnl_fmt}, {p.pnl_pct:+.2f}%)"
+                f"   현재가 {cur_fmt}  ({sign}{pnl_fmt}, {pct_str})"
             )
 
         for p in cash_items:
